@@ -196,9 +196,15 @@ fn redraw_containers(
     // TODO: To reduce flicker, redraw windows that will be shown first,
     // then redraw the ones to be hidden last.
     windows.sort_by_key(|window| {
-      descendant_focus_order
+      let is_displayed = window
+        .workspace()
+        .is_some_and(|workspace| workspace.is_displayed());
+
+      let focus_position = descendant_focus_order
         .iter()
-        .position(|order| order.id() == window.id())
+        .position(|order| order.id() == window.id());
+
+      (is_displayed, focus_position)
     });
 
     windows
