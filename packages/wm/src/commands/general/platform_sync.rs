@@ -193,8 +193,6 @@ fn redraw_containers(
 
     // Sort the windows to update by their focus order. The most recently
     // focused window will be updated first.
-    // TODO: To reduce flicker, redraw windows that will be shown first,
-    // then redraw the ones to be hidden last.
     windows.sort_by_key(|window| {
       let is_displayed = window
         .workspace()
