@@ -3,8 +3,12 @@ use wm_common::WindowState;
 use wm_platform::{LengthValue, Rect};
 
 use crate::{
-  commands::container::resize_tiling_container,
-  models::{NonTilingWindow, TilingWindow, WindowContainer},
+  commands::container::{
+    resize_tiling_container, resize_tiling_container_against,
+  },
+  models::{
+    NonTilingWindow, TilingContainer, TilingWindow, WindowContainer,
+  },
   traits::{
     CommonGetters, PositionGetters, TilingSizeGetters, WindowGetters,
   },
@@ -47,21 +51,54 @@ fn set_tiling_window_size(
   state: &mut WmState,
 ) -> anyhow::Result<()> {
   if let Some(target_width) = target_width {
-    set_tiling_window_length(window, &target_width, true, state)?;
+    set_tiling_window_length(window, &target_width, true, None, state)?;
   }
 
   if let Some(target_height) = target_height {
-    set_tiling_window_length(window, &target_height, false, state)?;
+    set_tiling_window_length(window, &target_height, false, None, state)?;
   }
 
   Ok(())
 }
 
+/// Resizes a tiling window to a frame the user dragged from
+/// `initial_frame`.
+///
+/// Space is traded only with the container across the dragged edge, so
+/// the opposite edge and all other containers stay in place.
+pub fn set_tiling_window_size_from_drag(
+  window: &TilingWindow,
+  initial_frame: &Rect,
+  frame: &Rect,
+  state: &mut WmState,
+) -> anyhow::Result<()> {
+  set_tiling_window_length(
+    window,
+    &LengthValue::from_px(frame.width()),
+    true,
+    Some(frame.left != initial_frame.left),
+    state,
+  )?;
+
+  set_tiling_window_length(
+    window,
+    &LengthValue::from_px(frame.height()),
+    false,
+    Some(frame.top != initial_frame.top),
+    state,
+  )
+}
+
 /// Updates either the width or height of a tiling window.
+///
+/// With `is_leading_edge`, space is traded only with the adjacent
+/// container before (`true`) or after (`false`) it. Otherwise all
+/// siblings are resized proportionally.
 fn set_tiling_window_length(
   window: &TilingWindow,
   target_length: &LengthValue,
   is_width_resize: bool,
+  is_leading_edge: Option<bool>,
   state: &mut WmState,
 ) -> anyhow::Result<()> {
   // When resizing a tiling window, the container to resize can actually be
@@ -87,7 +124,30 @@ fn set_tiling_window_length(
 
     // Skip the resize if the window is already at the target size.
     if container_to_resize.tiling_size() - tiling_size != 0. {
-      resize_tiling_container(&container_to_resize, tiling_size);
+      match is_leading_edge {
+        None => resize_tiling_container(&container_to_resize, tiling_size),
+        Some(is_leading_edge) => {
+          let mut adjacent = if is_leading_edge {
+            container_to_resize.prev_siblings()
+          } else {
+            container_to_resize.next_siblings()
+          }
+          .filter_map(|container| {
+            TilingContainer::try_from(container).ok()
+          });
+
+          // An outer edge has no container to trade space with.
+          let Some(neighbor) = adjacent.next() else {
+            return Ok(());
+          };
+
+          resize_tiling_container_against(
+            &container_to_resize,
+            &neighbor,
+            tiling_size,
+          );
+        }
+      }
 
       state
         .pending_sync

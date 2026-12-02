@@ -2,12 +2,12 @@ use anyhow::Context;
 use wm_common::{
   try_warn, FullscreenStateConfig, TilingDirection, WindowState,
 };
-use wm_platform::{LengthValue, Point, Rect};
+use wm_platform::{Point, Rect};
 
 use crate::{
   commands::{
     container::{move_container_within_tree, wrap_in_split_container},
-    window::{set_window_size, update_window_state},
+    window::{set_tiling_window_size_from_drag, update_window_state},
   },
   events::update_floating_window_position,
   models::{
@@ -123,10 +123,10 @@ pub fn handle_window_moved_or_resized_end(
 
       // Update the window's size based on the new frame position. This
       // means we use the actual window dimensions as the source of truth.
-      set_window_size(
-        window.clone().into(),
-        Some(LengthValue::from_px(frame.width())),
-        Some(LengthValue::from_px(frame.height())),
+      set_tiling_window_size_from_drag(
+        window,
+        &active_drag.initial_position,
+        &frame,
         state,
       )?;
 
