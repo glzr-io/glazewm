@@ -46,3 +46,72 @@ pub fn resize_tiling_container(
     sibling.set_tiling_size(sibling.tiling_size() - size_delta);
   }
 }
+
+/// Resizes a container by trading size with one adjacent sibling only.
+///
+/// Used for edge drags, where only the container on the other side of the
+/// dragged edge should give or take space. Other siblings keep their size.
+pub fn resize_tiling_container_against(
+  container_to_resize: &TilingContainer,
+  neighbor: &TilingContainer,
+  target_size: f32,
+) {
+  let combined_size =
+    container_to_resize.tiling_size() + neighbor.tiling_size();
+
+  let clamped_target_size = target_size
+    .min(combined_size - MIN_TILING_SIZE)
+    .max(MIN_TILING_SIZE);
+
+  container_to_resize.set_tiling_size(clamped_target_size);
+  neighbor.set_tiling_size(combined_size - clamped_target_size);
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::models::SplitContainer;
+
+  fn split_of(sizes: &[f32]) -> Vec<TilingContainer> {
+    let children = sizes
+      .iter()
+      .map(|_| SplitContainer::mock().call().into())
+      .collect::<Vec<TilingContainer>>();
+    SplitContainer::mock()
+      .tiling_containers(children.clone())
+      .call();
+
+    // Attaching rebalances sizes, so they're set afterwards.
+    for (child, size) in children.iter().zip(sizes) {
+      child.set_tiling_size(*size);
+    }
+
+    children
+  }
+
+  /// Sizes rounded to hundredths to absorb `f32` error.
+  fn sizes(children: &[TilingContainer]) -> Vec<f32> {
+    children
+      .iter()
+      .map(|child| (child.tiling_size() * 100.).round() / 100.)
+      .collect()
+  }
+
+  #[test]
+  fn edge_drag_takes_space_only_from_the_adjacent_sibling() {
+    let children = split_of(&[0.25, 0.25, 0.5]);
+
+    resize_tiling_container_against(&children[1], &children[2], 0.5);
+
+    assert_eq!(sizes(&children), vec![0.25, 0.5, 0.25]);
+  }
+
+  #[test]
+  fn edge_drag_leaves_the_adjacent_sibling_its_minimum_size() {
+    let children = split_of(&[0.25, 0.25, 0.5]);
+
+    resize_tiling_container_against(&children[1], &children[0], 0.9);
+
+    assert_eq!(sizes(&children), vec![0.01, 0.49, 0.5]);
+  }
+}

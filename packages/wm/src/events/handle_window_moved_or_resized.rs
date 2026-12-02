@@ -12,7 +12,7 @@ use wm_platform::{NativeWindow, Rect};
 use crate::{
   commands::{
     container::{flatten_split_container, move_container_within_tree},
-    window::update_window_state,
+    window::{set_tiling_window_size_from_drag, update_window_state},
   },
   events::handle_window_moved_or_resized_end,
   models::{Monitor, NonTilingWindow, WindowContainer},
@@ -441,6 +441,17 @@ fn update_drag_state(
 
     is_move
   };
+
+  // Resize tiling siblings live instead of only on release.
+  if let (false, WindowContainer::TilingWindow(window)) = (is_move, window)
+  {
+    set_tiling_window_size_from_drag(
+      window,
+      &active_drag.initial_position,
+      frame_position,
+      state,
+    )?;
+  }
 
   // Transition window to be floating while it's being dragged, but only
   // after it has been moved at least 10px from its initial position. The
