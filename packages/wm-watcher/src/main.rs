@@ -37,23 +37,39 @@ async fn main() -> anyhow::Result<()> {
         err
       );
 
-      let managed_windows =
-        managed_handles.into_iter().map(NativeWindow::from_handle);
-
-      for window in managed_windows {
-        if let Err(err) = window.show() {
-          tracing::warn!("Failed to show window: {:?}", err);
-        }
-
-        let _ = window.set_taskbar_visibility(true);
-        let _ = window.set_border_color(None);
-        let _ =
-          window.set_transparency(&OpacityValue::from_alpha(u8::MAX));
-      }
+      // Uncloaking initializes COM on the calling thread, and COM is only
+      // uninitialized when that thread exits. On the main thread, that
+      // happens during process exit, where uninitializing COM can block
+      // forever and leave the process unkillable. A short-lived thread
+      // uninitializes COM before the process exits.
+      std::thread::spawn(move || restore_windows(managed_handles))
+        .join()
+        .map_err(|_| {
+          anyhow::anyhow!("Watcher cleanup thread panicked.")
+        })?;
     }
   }
 
   Ok(())
+}
+
+/// Makes the given windows visible again and removes any effects the WM
+/// applied to them.
+fn restore_windows(handles: Vec<isize>) {
+  for window in handles.into_iter().map(NativeWindow::from_handle) {
+    // Cloaked windows aren't shown until they're uncloaked.
+    if let Err(err) = window.set_cloaked(false) {
+      tracing::warn!("Failed to uncloak window: {:?}", err);
+    }
+
+    if let Err(err) = window.show() {
+      tracing::warn!("Failed to show window: {:?}", err);
+    }
+
+    let _ = window.set_taskbar_visibility(true);
+    let _ = window.set_border_color(None);
+    let _ = window.set_transparency(&OpacityValue::from_alpha(u8::MAX));
+  }
 }
 
 async fn query_initial_windows(
