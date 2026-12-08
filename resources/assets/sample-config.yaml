@@ -381,6 +381,11 @@ keybindings:
   - commands: ['reorder-scratchpad --next']
     bindings: ['alt+shift+oem_close_brackets']
 
+  # Keep the focused window on screen, and on top, when switching
+  # workspaces (e.g. a video call). It's made floating if it's tiling.
+  - commands: ['toggle-sticky']
+    bindings: ['alt+y']
+
   # Close focused window.
   - commands: ['close']
     bindings: ['alt+shift+q']

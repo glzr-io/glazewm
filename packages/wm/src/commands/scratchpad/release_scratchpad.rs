@@ -3,6 +3,8 @@ use uuid::Uuid;
 use wm_common::{FloatingStateConfig, WindowState};
 
 use crate::{
+  commands::window::keep_sticky_state,
+  models::Sticky,
   traits::{CommonGetters, WindowGetters},
   user_config::UserConfig,
   wm_state::WmState,
@@ -15,7 +17,8 @@ use crate::{
 /// otherwise still be hidden by `toggle-scratchpad` or on focus loss, and
 /// seem to disappear.
 ///
-/// The window is no longer kept on top of other windows, and it isn't
+/// The window is no longer kept on top of other windows (unless it's
+/// sticky), and it isn't
 /// adopted again by `toggle-scratchpad`, which launches a new window
 /// instead. Only `send-to-scratchpad` makes it a scratchpad again.
 ///
@@ -54,6 +57,18 @@ pub fn release_scratchpad(
 
     if let Some(prev_state) = window.prev_state() {
       window.set_prev_state(without_on_top(prev_state, shown_on_top));
+    }
+
+    // A sticky window is still kept on top. Its on-top setting from
+    // before was the scratchpad's, so once it's no longer sticky, it gets
+    // the configured default instead.
+    if let Some(non_tiling) =
+      window.as_non_tiling_window().filter(|w| w.is_sticky())
+    {
+      non_tiling.set_sticky(Some(Sticky {
+        shown_on_top_before: None,
+      }));
+      keep_sticky_state(non_tiling, config);
     }
 
     state.pending_sync.queue_container_to_redraw(window);

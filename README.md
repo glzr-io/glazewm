@@ -393,11 +393,36 @@ A scratchpad that's maximized or made fullscreen (e.g. with `toggle-fullscreen`,
 
 Moves the WM does itself (showing the scratchpad on the focused workspace, or following a workspace switch) don't count. A named scratchpad that's removed from the config is shown and becomes a normal window on `wm-reload-config`.
 
-A window that became a normal window this way is no longer kept on top of other windows, and it stays where you put it: `toggle-scratchpad --name <name>` doesn't take it back, but runs the `launch` command for a new window. `send-to-scratchpad` makes it a scratchpad again.
+A window that became a normal window this way is no longer kept on top of other windows (unless it's sticky), and it stays where you put it: `toggle-scratchpad --name <name>` doesn't take it back, but runs the `launch` command for a new window. `send-to-scratchpad` makes it a scratchpad again.
 
 While hidden, a scratchpad window isn't part of any workspace, so it doesn't keep an otherwise empty workspace alive and IPC queries don't list it. It's still managed, though: when the WM exits (or crashes), hidden scratchpad windows are made visible again. Which windows are scratchpads is kept only while the WM runs: after a restart, `toggle-scratchpad --name <name>` adopts an open matching window again.
 
 In the taskbar, a hidden scratchpad window is treated like a window on a hidden workspace: it stays listed only with `show_all_in_taskbar` (under `general`) on and the default `hide_method: 'cloak'`.
+
+### Sticky windows
+
+A sticky window stays on screen when you switch workspaces: when its monitor switches to another workspace, it moves along, without taking focus from the windows there (on an empty workspace, it's the only window, so it's focused). It's kept on top of other windows, so the windows of the workspaces it follows to don't cover it. This suits windows you keep an eye on, like a video call, a timer, a music player or a chat. (Ignored windows, such as browser picture-in-picture windows in the default config, already stay on screen, since the WM doesn't manage them.)
+
+- `set-sticky` makes the focused window sticky (a tiling window is made floating first, and a fullscreen or minimized one goes back to floating, on top, when it's restored);
+- `unset-sticky` makes it a normal floating window again, kept on top only if it was before it was made sticky (or, if it wasn't floating then, if floating windows are by default; a scratchpad stays on top);
+- `toggle-sticky` (`alt+y` in the default config) switches between the two.
+
+Only floating windows follow workspace switches. A sticky window that's made fullscreen or minimized stays sticky and follows again once it's floating; one that's made tiling, or that you move to another workspace yourself, is no longer sticky. A sticky scratchpad follows workspace switches whatever its `on_workspace_switch`, unless it has `hide_on_focus_loss`: then it's hidden on a switch. A sticky window is on the workspace its monitor displays, so `move-workspace` takes it along to the other monitor. While it's sticky, it stays on top even after `set-floating --shown-on-top false`. Keeping it on top is Windows-only for now, like `shown_on_top`. IPC queries report it with `isSticky: true`.
+
+Window rules can make windows sticky as they open:
+
+```yaml
+window_rules:
+  # E.g. keep Teams meeting windows on screen.
+  - commands: ["set-sticky"]
+    match:
+      - window_process: { equals: "ms-teams" }
+        window_title: { regex: "Meeting" }
+
+keybindings:
+  - commands: ["toggle-sticky"]
+    bindings: ["alt+y"]
+```
 
 ### Config: Window effects
 

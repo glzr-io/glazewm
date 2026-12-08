@@ -652,7 +652,8 @@ pub enum ScratchpadWorkspaceSwitch {
   #[default]
   Stay,
 
-  /// Moves along to the workspace being switched to.
+  /// Moves along to the workspace being switched to, like a sticky
+  /// window.
   Follow,
 }
 

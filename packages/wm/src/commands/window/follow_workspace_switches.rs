@@ -14,11 +14,11 @@ use crate::{
 /// Moves windows that follow workspace switches to the workspace their
 /// monitor now displays.
 ///
-/// Shown scratchpads with `on_workspace_switch: follow` stay on screen
-/// when their monitor switches to another workspace. They keep their
-/// position and don't take focus from the workspace's windows. On an
-/// empty workspace, the window that moved along is its only window, so
-/// it gets focus.
+/// Floating windows that are sticky, and shown scratchpads with
+/// `on_workspace_switch: follow`, stay on screen when their monitor
+/// switches to another workspace. They keep their position and don't
+/// take focus from the workspace's windows. On an empty workspace, the
+/// window that moved along is its only window, so it gets focus.
 ///
 /// Called after each event and command, before the platform sync, so
 /// that they are never hidden along with the workspace they were on.
@@ -32,7 +32,9 @@ pub fn follow_workspace_switches(
     .filter_map(|window| window.as_non_tiling_window().cloned())
     .filter(|window| {
       matches!(window.state(), WindowState::Floating(_))
-        && follows_as_scratchpad(window, state, config)
+        && !hides_on_focus_loss(window, state, config)
+        && (window.is_sticky()
+          || follows_as_scratchpad(window, state, config))
     })
     .collect::<Vec<_>>();
 
@@ -85,11 +87,6 @@ pub fn follow_workspace_switches(
 
 /// Whether the window is a shown scratchpad that follows workspace
 /// switches.
-///
-/// A scratchpad with `hide_on_focus_loss` doesn't: switching workspace
-/// moves focus away from it, so it's hidden instead (by
-/// `hide_unfocused_scratchpads`). Moving it along first would make it
-/// the focused window of an empty workspace, and keep it shown.
 fn follows_as_scratchpad(
   window: &NonTilingWindow,
   state: &WmState,
@@ -102,6 +99,24 @@ fn follows_as_scratchpad(
     .and_then(|name| config.scratchpad_config(name))
     .is_some_and(|scratchpad| {
       scratchpad.on_workspace_switch == ScratchpadWorkspaceSwitch::Follow
-        && !scratchpad.hide_on_focus_loss
     })
+}
+
+/// Whether the window is a shown scratchpad with `hide_on_focus_loss`.
+///
+/// Those never follow workspace switches, even when sticky: switching
+/// workspace moves focus away from them, so they're hidden instead (by
+/// `hide_unfocused_scratchpads`). Moving one along first would make it
+/// the focused window of an empty workspace, and keep it shown.
+fn hides_on_focus_loss(
+  window: &NonTilingWindow,
+  state: &WmState,
+  config: &UserConfig,
+) -> bool {
+  state
+    .scratchpads
+    .by_window_id(window.id())
+    .and_then(|entry| entry.name.as_deref())
+    .and_then(|name| config.scratchpad_config(name))
+    .is_some_and(|scratchpad| scratchpad.hide_on_focus_loss)
 }

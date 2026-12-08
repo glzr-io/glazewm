@@ -265,6 +265,13 @@ pub enum InvokeCommand {
     #[clap(long)]
     name: Option<String>,
   },
+  /// Makes the window sticky: it stays on screen when its monitor
+  /// switches to another workspace. Tiling windows are made floating.
+  SetSticky,
+  /// Makes the window no longer sticky.
+  UnsetSticky,
+  /// Toggles whether the window is sticky.
+  ToggleSticky,
   ToggleTiling,
   ToggleTilingDirection,
   SetTilingDirection {
@@ -604,5 +611,15 @@ mod tests {
         "{command}"
       );
     }
+  }
+
+  #[test]
+  fn parses_sticky_commands() {
+    assert!(matches!(parse("set-sticky"), InvokeCommand::SetSticky));
+    assert!(matches!(parse("unset-sticky"), InvokeCommand::UnsetSticky));
+    assert!(matches!(
+      parse("toggle-sticky"),
+      InvokeCommand::ToggleSticky
+    ));
   }
 }

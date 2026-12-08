@@ -32,9 +32,10 @@ use crate::{
       toggle_scratchpad,
     },
     window::{
-      follow_workspace_switches, ignore_window, move_window_in_direction,
-      move_window_to_workspace, resize_window, set_window_position,
-      set_window_size, update_window_state, WindowPositionTarget,
+      follow_workspace_switches, ignore_window, is_sticky,
+      move_window_in_direction, move_window_to_workspace, resize_window,
+      set_sticky, set_window_position, set_window_size,
+      update_window_state, WindowPositionTarget,
     },
     workspace::{
       focus_workspace, move_workspace_in_direction,
@@ -477,19 +478,21 @@ impl WindowManager {
               )?;
             }
 
-            // Moving a scratchpad to another workspace puts it there for
-            // good: it becomes a normal window. A move that didn't change
-            // the workspace (e.g. to the one it's already on) keeps it a
-            // scratchpad.
-            if args.moves_to_workspace()
-              && Self::window_by_id(window_id, state).is_some_and(
-                |window| {
+            // Moving a window to another workspace puts it there for good:
+            // a scratchpad becomes a normal window and a sticky window
+            // stops following workspace switches. A move that didn't
+            // change the workspace (e.g. to the one it's already on)
+            // keeps both.
+            if args.moves_to_workspace() {
+              if let Some(window) = Self::window_by_id(window_id, state)
+                .filter(|window| {
                   window.workspace().map(|workspace| workspace.id())
                     != workspace_id
-                },
-              )
-            {
-              release_scratchpad(window_id, state, config);
+                })
+              {
+                release_scratchpad(window_id, state, config);
+                set_sticky(window, false, state, config)?;
+              }
             }
 
             Ok(())
@@ -793,6 +796,27 @@ impl WindowManager {
         state,
         config,
       ),
+      InvokeCommand::SetSticky => {
+        match subject_container.as_window_container() {
+          Ok(window) => set_sticky(window, true, state, config),
+          _ => Ok(()),
+        }
+      }
+      InvokeCommand::UnsetSticky => {
+        match subject_container.as_window_container() {
+          Ok(window) => set_sticky(window, false, state, config),
+          _ => Ok(()),
+        }
+      }
+      InvokeCommand::ToggleSticky => {
+        match subject_container.as_window_container() {
+          Ok(window) => {
+            let is_sticky = is_sticky(&window);
+            set_sticky(window, !is_sticky, state, config)
+          }
+          _ => Ok(()),
+        }
+      }
       InvokeCommand::ToggleMinimized => {
         match subject_container.as_window_container() {
           Ok(window) => {
