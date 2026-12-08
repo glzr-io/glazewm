@@ -17,6 +17,19 @@ pub fn handle_window_destroyed(
     .into_iter()
     .find(|window| window.native().id() == native_window_id);
 
+  // Forget the window if it's a hidden scratchpad window.
+  if let Some(window_id) = state
+    .scratchpads
+    .stashed_by_native_id(native_window_id)
+    .map(|entry| entry.window_id)
+  {
+    info!("Hidden scratchpad window closed.");
+
+    if let Some(entry) = state.scratchpads.remove(window_id) {
+      state.emit_stashed_window_removed(&entry);
+    }
+  }
+
   // Unmanage the window if it's currently managed.
   if let Some(window) = found_window {
     let workspace = window.workspace().context("No workspace.")?;

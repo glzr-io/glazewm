@@ -8,6 +8,7 @@
 mod focus_animation;
 #[cfg(target_os = "windows")]
 mod move_animation;
+mod scratchpad_reveal;
 mod window_animations;
 mod workspace_slide;
 
@@ -15,6 +16,7 @@ mod workspace_slide;
 pub use focus_animation::*;
 #[cfg(target_os = "windows")]
 pub use move_animation::*;
+pub use scratchpad_reveal::*;
 pub use window_animations::*;
 // LINT: Only used by the Windows-specific animations.
 #[cfg_attr(not(target_os = "windows"), allow(unused_imports))]
@@ -107,6 +109,7 @@ mod tests {
     assert!(!animations.accordion_focus.enabled);
     assert!(!animations.workspace_switch.enabled);
     assert!(!animations.window_focus.enabled);
+    assert!(!animations.scratchpad.enabled);
     assert_eq!(
       animations.window_focus.effects,
       vec![FocusAnimationEffect::Fade]

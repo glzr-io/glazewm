@@ -25,10 +25,16 @@ use crate::{
       platform_sync, reload_config, shell_exec, toggle_pause,
     },
     monitor::focus_monitor,
+    scratchpad::{
+      cycle_scratchpad, dock_scratchpad, hide_unfocused_scratchpads,
+      release_scratchpad, remember_scratchpad_placement,
+      reorder_scratchpad, reset_scratchpad, send_to_scratchpad,
+      toggle_scratchpad,
+    },
     window::{
-      ignore_window, move_window_in_direction, move_window_to_workspace,
-      resize_window, set_window_position, set_window_size,
-      update_window_state, WindowPositionTarget,
+      follow_workspace_switches, ignore_window, move_window_in_direction,
+      move_window_to_workspace, resize_window, set_window_position,
+      set_window_size, update_window_state, WindowPositionTarget,
     },
     workspace::{
       focus_workspace, move_workspace_in_direction,
@@ -43,7 +49,7 @@ use crate::{
     handle_window_title_changed,
   },
   ipc_server::IpcServer,
-  models::{Container, WorkspaceTarget},
+  models::{Container, WindowContainer, WorkspaceTarget},
   traits::{CommonGetters, WindowGetters},
   user_config::UserConfig,
   wm_state::WmState,
@@ -143,11 +149,35 @@ impl WindowManager {
       },
     }?;
 
+    if !state.is_paused {
+      Self::run_hooks(state, config)?;
+    }
+
     if !state.is_paused && state.pending_sync.has_changes() {
       platform_sync(state, config)?;
     }
 
     Ok(())
+  }
+
+  /// Runs the checks that react to any change of focus or of displayed
+  /// workspaces, after each event and command.
+  ///
+  /// Windows that follow workspace switches are moved along first, so
+  /// that they're never hidden along with the workspace they were on.
+  fn run_hooks(
+    state: &mut WmState,
+    config: &mut UserConfig,
+  ) -> anyhow::Result<()> {
+    follow_workspace_switches(state, config)?;
+    hide_unfocused_scratchpads(state, config)
+  }
+
+  /// Gets a window from the container tree by its ID.
+  fn window_by_id(id: Uuid, state: &WmState) -> Option<WindowContainer> {
+    state
+      .container_by_id(id)
+      .and_then(|container| container.as_window_container().ok())
   }
 
   pub fn process_commands(
@@ -174,6 +204,10 @@ impl WindowManager {
       state,
       config,
     )?;
+
+    if !state.is_paused {
+      Self::run_hooks(state, config)?;
+    }
 
     if state.pending_sync.has_changes() {
       platform_sync(state, config)?;
@@ -339,13 +373,27 @@ impl WindowManager {
       InvokeCommand::Move(args) => {
         match subject_container.as_window_container() {
           Ok(window) => {
+            let window_id = window.id();
+            let workspace_id =
+              window.workspace().map(|workspace| workspace.id());
+
             if let Some(direction) = &args.direction {
-              move_window_in_direction(
-                window.clone(),
-                direction,
-                state,
-                config,
-              )?;
+              // A floating scratchpad is docked to an edge instead of
+              // being nudged, since it's placed by its edge.
+              let is_floating_scratchpad =
+                state.scratchpads.by_window_id(window_id).is_some()
+                  && matches!(window.state(), WindowState::Floating(_));
+
+              if is_floating_scratchpad {
+                dock_scratchpad(&window, direction, state, config)?;
+              } else {
+                move_window_in_direction(
+                  window.clone(),
+                  direction,
+                  state,
+                  config,
+                )?;
+              }
             }
 
             if let Some(direction) = &args.workspace_in_direction {
@@ -428,6 +476,22 @@ impl WindowManager {
                 config,
               )?;
             }
+
+            // Moving a scratchpad to another workspace puts it there for
+            // good: it becomes a normal window. A move that didn't change
+            // the workspace (e.g. to the one it's already on) keeps it a
+            // scratchpad.
+            if args.moves_to_workspace()
+              && Self::window_by_id(window_id, state).is_some_and(
+                |window| {
+                  window.workspace().map(|workspace| workspace.id())
+                    != workspace_id
+                },
+              )
+            {
+              release_scratchpad(window_id, state, config);
+            }
+
             Ok(())
           }
 
@@ -443,19 +507,14 @@ impl WindowManager {
       InvokeCommand::Position(args) => {
         match subject_container.as_window_container() {
           Ok(window) => {
-            if args.centered {
-              set_window_position(
-                window,
-                &WindowPositionTarget::Centered,
-                state,
-              )
+            let target = if args.centered {
+              WindowPositionTarget::Centered
             } else {
-              set_window_position(
-                window,
-                &WindowPositionTarget::Coordinates(args.x_pos, args.y_pos),
-                state,
-              )
-            }
+              WindowPositionTarget::Coordinates(args.x_pos, args.y_pos)
+            };
+
+            set_window_position(window.clone(), &target, state)?;
+            remember_scratchpad_placement(&window, state)
           }
           _ => Ok(()),
         }
@@ -475,12 +534,16 @@ impl WindowManager {
       }
       InvokeCommand::Resize(args) => {
         match subject_container.as_window_container() {
-          Ok(window) => resize_window(
-            &window,
-            args.width.clone(),
-            args.height.clone(),
-            state,
-          ),
+          Ok(window) => {
+            resize_window(
+              &window,
+              args.width.clone(),
+              args.height.clone(),
+              state,
+            )?;
+
+            remember_scratchpad_placement(&window, state)
+          }
           _ => Ok(()),
         }
       }
@@ -632,12 +695,16 @@ impl WindowManager {
       } => shell_exec(&command.join(" "), *hide_window, state),
       InvokeCommand::Size(args) => {
         match subject_container.as_window_container() {
-          Ok(window) => set_window_size(
-            window,
-            args.width.clone(),
-            args.height.clone(),
-            state,
-          ),
+          Ok(window) => {
+            set_window_size(
+              window.clone(),
+              args.width.clone(),
+              args.height.clone(),
+              state,
+            )?;
+
+            remember_scratchpad_placement(&window, state)
+          }
           _ => Ok(()),
         }
       }
@@ -702,6 +769,30 @@ impl WindowManager {
         }
         _ => Ok(()),
       },
+      InvokeCommand::ToggleScratchpad { name } => {
+        toggle_scratchpad(name.as_deref(), state, config)
+      }
+      InvokeCommand::SendToScratchpad { name } => {
+        match subject_container.as_window_container() {
+          Ok(window) => {
+            send_to_scratchpad(window, name.as_deref(), state, config)
+          }
+          _ => Ok(()),
+        }
+      }
+      InvokeCommand::CycleScratchpad(step) => {
+        cycle_scratchpad(step.into(), state, config)
+      }
+      InvokeCommand::ReorderScratchpad(step) => {
+        reorder_scratchpad(step.into(), state);
+        Ok(())
+      }
+      InvokeCommand::ResetScratchpad { name } => reset_scratchpad(
+        name.as_deref(),
+        subject_container.as_window_container().ok(),
+        state,
+        config,
+      ),
       InvokeCommand::ToggleMinimized => {
         match subject_container.as_window_container() {
           Ok(window) => {

@@ -6,6 +6,7 @@ use wm_platform::{NativeWindow, RectDelta};
 use crate::{
   commands::{
     container::{attach_container, set_focused_descendant},
+    scratchpad::{claim_launched_scratchpad, show_scratchpad},
     window::run_window_rules,
   },
   models::{
@@ -43,6 +44,10 @@ pub fn manage_window(
   // rules will be run as if the window is focused.
   set_focused_descendant(&window.clone().into(), None);
 
+  // The window might be one that a scratchpad was launched for. This is
+  // checked before window rules run, since they skip scratchpad windows.
+  let is_scratchpad = claim_launched_scratchpad(&window, state, config);
+
   // Window might be detached if `ignore` command has been invoked.
   let updated_window = run_window_rules(
     window.clone(),
@@ -76,9 +81,13 @@ pub fn manage_window(
       if window.state() == WindowState::Tiling {
         window.parent().context("No parent.")?
       } else {
-        window.into()
+        window.clone().into()
       },
     );
+
+    if is_scratchpad {
+      show_scratchpad(window.id(), state, config)?;
+    }
   }
 
   Ok(())

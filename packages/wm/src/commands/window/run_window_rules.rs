@@ -17,6 +17,13 @@ pub fn run_window_rules(
   state: &mut WmState,
   config: &mut UserConfig,
 ) -> anyhow::Result<Option<WindowContainer>> {
+  // Window rules don't apply to scratchpad windows, whose placement comes
+  // from the scratchpad. E.g. a rule that moves every terminal to a
+  // workspace would otherwise move a scratchpad terminal away.
+  if state.scratchpads.by_window_id(window.id()).is_some() {
+    return Ok(Some(window));
+  }
+
   let pending_window_rules =
     config.pending_window_rules(&window, event_type);
 

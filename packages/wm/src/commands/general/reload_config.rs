@@ -7,7 +7,10 @@ use wm_common::{WindowRuleEvent, WmEvent};
 use wm_platform::NativeWindowWindowsExt;
 
 use crate::{
-  commands::{window::run_window_rules, workspace::sort_workspaces},
+  commands::{
+    scratchpad::update_scratchpads_on_reload, window::run_window_rules,
+    workspace::sort_workspaces,
+  },
   traits::{CommonGetters, TilingSizeGetters, WindowGetters},
   user_config::UserConfig,
   wm::WindowManager,
@@ -26,6 +29,8 @@ pub fn reload_config(
 
   // Re-evaluate user config file and set its values in state.
   config.reload()?;
+
+  update_scratchpads_on_reload(state, config);
 
   // Re-run window rules on all active windows.
   for window in state.windows() {

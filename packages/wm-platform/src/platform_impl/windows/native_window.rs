@@ -373,6 +373,31 @@ impl NativeWindow {
     unsafe { GetWindow(self.hwnd(), GW_OWNER) }.0 != 0
   }
 
+  /// Implements [`NativeWindowWindowsExt::is_owned_by`].
+  pub(crate) fn is_owned_by(&self, owner: &Self) -> bool {
+    // Owner chains are short in practice (e.g. a message box owned by a
+    // dialog owned by the main window). The limit guards against cycles.
+    const MAX_DEPTH: usize = 16;
+
+    let mut current = self.hwnd();
+
+    for _ in 0..MAX_DEPTH {
+      // SAFETY: `GetWindow` only reads the owner of a window handle, and
+      // returns a null handle for invalid or unowned windows.
+      current = unsafe { GetWindow(current, GW_OWNER) };
+
+      if current.0 == 0 {
+        return false;
+      }
+
+      if current == owner.hwnd() {
+        return true;
+      }
+    }
+
+    false
+  }
+
   /// Implements [`NativeWindowWindowsExt::has_window_style`].
   pub(crate) fn has_window_style(&self, style: WINDOW_STYLE) -> bool {
     let current_style =

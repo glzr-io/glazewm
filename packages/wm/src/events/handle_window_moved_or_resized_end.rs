@@ -7,6 +7,7 @@ use wm_platform::{LengthValue, Point, Rect};
 use crate::{
   commands::{
     container::{move_container_within_tree, wrap_in_split_container},
+    scratchpad::remember_scratchpad_placement,
     window::{set_window_size, update_window_state},
   },
   events::update_floating_window_position,
@@ -50,11 +51,17 @@ pub fn handle_window_moved_or_resized_end(
         .nearest_monitor(&window.native())
         .context("Failed to get workspace of nearest monitor.")?;
 
-      let should_fullscreen = window.should_fullscreen(
-        &nearest_monitor
-          .displayed_workspace()
-          .context("No workspace.")?,
-      )?;
+      // Dragging a scratchpad to cover the workspace doesn't make it
+      // fullscreen, since that would turn it back into a normal window.
+      let is_scratchpad =
+        state.scratchpads.by_window_id(window.id()).is_some();
+
+      let should_fullscreen = !is_scratchpad
+        && window.should_fullscreen(
+          &nearest_monitor
+            .displayed_workspace()
+            .context("No workspace.")?,
+        )?;
 
       if is_maximized || should_fullscreen {
         let fullscreen_state = if let WindowState::Fullscreen(
@@ -106,6 +113,9 @@ pub fn handle_window_moved_or_resized_end(
           state,
         )?;
         window.set_active_drag(None);
+
+        // A scratchpad keeps the placement it was dragged to.
+        remember_scratchpad_placement(&window.clone().into(), state)?;
       } else {
         // Window is a temporary floating window that should be
         // reverted back to tiling.

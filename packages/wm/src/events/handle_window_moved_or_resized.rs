@@ -251,7 +251,20 @@ pub fn handle_window_moved_or_resized(
       }
     }
 
-    let should_fullscreen = {
+    // A scratchpad can be configured to cover the whole workspace, and
+    // apps often overshoot their size by a pixel. So it's only made
+    // fullscreen (which turns it back into a normal window) when it's
+    // maximized, or when the app itself goes fullscreen (e.g. a browser
+    // via F11) and covers the whole monitor, which its placement doesn't.
+    let is_scratchpad =
+      state.scratchpads.by_window_id(window.id()).is_some();
+
+    let should_fullscreen = if is_scratchpad {
+      let bounds = nearest_monitor.native_properties().bounds;
+
+      frame_position.contains_rect(&bounds)
+        && !window.floating_placement().contains_rect(&bounds)
+    } else {
       let workspace = nearest_monitor
         .displayed_workspace()
         .context("No workspace.")?;

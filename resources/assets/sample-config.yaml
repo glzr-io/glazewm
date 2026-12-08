@@ -114,6 +114,13 @@ animations:
     # Border color that 'glow' starts from.
     glow_color: '#ffffff'
 
+  # Slide in a hidden scratchpad window from the edge it's shown at (from
+  # above for centered ones).
+  scratchpad:
+    enabled: false
+    duration_ms: 150
+    easing: 'ease_out_cubic'
+
 window_effects:
   # Visual effects to apply to the focused window.
   focused_window:
@@ -221,6 +228,44 @@ window_rules:
         window_class: { not_regex: 'PPTFrameClass' }
       - window_process: { equals: 'CleanShot X' }
 
+# Scratchpads are apps you keep at hand: each one stays hidden until you
+# press its key (`toggle-scratchpad --name <name>`), and then floats over
+# the focused workspace. Example of a terminal that slides up from the
+# bottom, on the `alt+oem_tilde` key, which is left free for one:
+#
+# keybindings:
+#   - commands: ['toggle-scratchpad --name terminal']
+#     bindings: ['alt+oem_tilde']
+#
+# scratchpads:
+#   - name: 'terminal'
+#     # Windows that can become this scratchpad (same as window rules).
+#     match:
+#       - window_process: { equals: 'WindowsTerminal' }
+#         window_title: { equals: 'scratchpad' }
+#     # Command to run when no matching window exists yet.
+#     launch: 'wt -w new --title scratchpad --suppressApplicationTitle'
+#     # Where it's shown: 'center' (default, like a large dialog), 'top' or
+#     # 'bottom' (a bar), or 'left' or 'right' (a sidebar).
+#     position: 'bottom'
+#     # Size as a percentage or pixel amount. Defaults depend on the
+#     # position: 70%x70% centered, 100%x40% for bars, 30%x100% for
+#     # sidebars.
+#     width: '100%'
+#     height: '40%'
+#     # Space between the scratchpad and the edges of the workspace.
+#     margin: '0px'
+#     # Whether to hide the scratchpad when another window gets focus.
+#     hide_on_focus_loss: false
+#     # Whether to keep the placement you give it by dragging or resizing
+#     # it. `reset-scratchpad` goes back to the placement above.
+#     remember_placement: true
+#     # When its monitor switches workspace while it's shown: 'stay'
+#     # (default, it's hidden with its workspace) or 'follow' (it moves
+#     # along to the new workspace).
+#     on_workspace_switch: 'stay'
+scratchpads: []
+
 binding_modes:
   # When enabled, the focused window can be resized via arrow keys or HJKL.
   - name: 'resize'
@@ -313,6 +358,28 @@ keybindings:
   # Minimize focused window.
   - commands: ['toggle-minimized']
     bindings: ['alt+m']
+
+  # The stash: a pocket for any window you want out of the way for a
+  # while. `send-to-scratchpad` hides the focused window in it, and
+  # `toggle-scratchpad` shows and hides the stash's current window (the
+  # one sent, cycled to or hidden last). Use `toggle-scratchpad --name <name>`
+  # for a scratchpad defined above.
+  - commands: ['send-to-scratchpad']
+    bindings: ['alt+shift+oem_minus']
+  - commands: ['toggle-scratchpad']
+    bindings: ['alt+oem_minus']
+
+  # Show the previous or next window of the stash instead.
+  - commands: ['cycle-scratchpad --prev']
+    bindings: ['alt+oem_open_brackets']
+  - commands: ['cycle-scratchpad --next']
+    bindings: ['alt+oem_close_brackets']
+
+  # Move the stash's current window earlier or later in its order.
+  - commands: ['reorder-scratchpad --prev']
+    bindings: ['alt+shift+oem_open_brackets']
+  - commands: ['reorder-scratchpad --next']
+    bindings: ['alt+shift+oem_close_brackets']
 
   # Close focused window.
   - commands: ['close']

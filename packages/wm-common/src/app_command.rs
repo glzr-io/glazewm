@@ -230,6 +230,41 @@ pub enum InvokeCommand {
     maximized: Option<bool>,
   },
   ToggleMinimized,
+  /// Shows or hides a scratchpad.
+  ///
+  /// With `--name`, toggles the named scratchpad from the config (and
+  /// launches it if no window for it exists). Without it, toggles the
+  /// current window of the stash (the windows sent with
+  /// `send-to-scratchpad`).
+  ToggleScratchpad {
+    #[clap(long)]
+    name: Option<String>,
+  },
+  /// Hides the window in a scratchpad, to be shown again with
+  /// `toggle-scratchpad`.
+  ///
+  /// With `--name`, the window becomes that named scratchpad (replacing
+  /// any window it had). Without it, the window joins the stash, at its
+  /// end, and becomes its current window.
+  SendToScratchpad {
+    #[clap(long)]
+    name: Option<String>,
+  },
+  /// Shows the next or previous window of the stash, which becomes its
+  /// current window. The current window it replaces is hidden.
+  CycleScratchpad(InvokeScratchpadStep),
+  /// Moves the current window of the stash one place towards the next or
+  /// previous end of its order.
+  ReorderScratchpad(InvokeScratchpadStep),
+  /// Puts a scratchpad back at the placement from its config, forgetting
+  /// the size and position it was given since.
+  ///
+  /// With `--name`, resets that named scratchpad. Without it, resets the
+  /// focused scratchpad window.
+  ResetScratchpad {
+    #[clap(long)]
+    name: Option<String>,
+  },
   ToggleTiling,
   ToggleTilingDirection,
   SetTilingDirection {
@@ -396,6 +431,36 @@ pub struct InvokeMoveCommand {
   pub recent_workspace: bool,
 }
 
+impl InvokeMoveCommand {
+  /// Whether the command moves the window to a workspace, rather than in
+  /// a direction within its workspace.
+  #[must_use]
+  pub fn moves_to_workspace(&self) -> bool {
+    self.workspace_in_direction.is_some()
+      || self.workspace.is_some()
+      || self.next_active_workspace
+      || self.prev_active_workspace
+      || self.next_workspace
+      || self.prev_workspace
+      || self.next_active_workspace_on_monitor
+      || self.prev_active_workspace_on_monitor
+      || self.recent_workspace
+  }
+}
+
+/// Which way a stash command steps through the stash's windows.
+#[derive(Args, Clone, Debug, PartialEq, Serialize)]
+#[group(required = true, multiple = false)]
+pub struct InvokeScratchpadStep {
+  /// Towards the window after the current one.
+  #[clap(long)]
+  pub next: bool,
+
+  /// Towards the window before the current one.
+  #[clap(long)]
+  pub prev: bool,
+}
+
 #[derive(Args, Clone, Debug, PartialEq, Serialize)]
 #[group(required = true, multiple = true)]
 pub struct InvokeResizeCommand {
@@ -443,4 +508,101 @@ pub struct InvokeUpdateWorkspaceConfig {
 
   #[clap(long)]
   pub keep_alive: Option<bool>,
+}
+
+#[cfg(test)]
+mod tests {
+  use clap::Parser;
+
+  use super::InvokeCommand;
+
+  /// Parses a command as written in the user config.
+  fn parse(command: &str) -> InvokeCommand {
+    InvokeCommand::try_parse_from(
+      std::iter::once("").chain(command.split_whitespace()),
+    )
+    .expect("command should parse")
+  }
+
+  /// Whether the given `move` command moves the window to a workspace.
+  fn moves_to_workspace(command: &str) -> bool {
+    match parse(command) {
+      InvokeCommand::Move(args) => args.moves_to_workspace(),
+      other => panic!("expected a move command, got {other:?}"),
+    }
+  }
+
+  #[test]
+  fn move_in_direction_stays_on_workspace() {
+    assert!(!moves_to_workspace("move --direction left"));
+  }
+
+  #[test]
+  fn move_to_any_workspace_target_moves_to_workspace() {
+    for command in [
+      "move --workspace-in-direction right",
+      "move --workspace 1",
+      "move --next-active-workspace",
+      "move --prev-active-workspace",
+      "move --next-workspace",
+      "move --prev-workspace",
+      "move --next-active-workspace-on-monitor",
+      "move --prev-active-workspace-on-monitor",
+      "move --recent-workspace",
+    ] {
+      assert!(moves_to_workspace(command), "{command}");
+    }
+  }
+
+  #[test]
+  fn parses_reset_scratchpad_command() {
+    assert!(matches!(
+      parse("reset-scratchpad --name term"),
+      InvokeCommand::ResetScratchpad { name: Some(name) } if name == "term"
+    ));
+    assert!(matches!(
+      parse("reset-scratchpad"),
+      InvokeCommand::ResetScratchpad { name: None }
+    ));
+  }
+
+  #[test]
+  fn parses_stash_step_commands() {
+    for (command, next) in [
+      ("cycle-scratchpad --next", true),
+      ("cycle-scratchpad --prev", false),
+    ] {
+      assert!(matches!(
+        parse(command),
+        InvokeCommand::CycleScratchpad(step) if step.next == next && step.prev != next
+      ));
+    }
+
+    for (command, next) in [
+      ("reorder-scratchpad --next", true),
+      ("reorder-scratchpad --prev", false),
+    ] {
+      assert!(matches!(
+        parse(command),
+        InvokeCommand::ReorderScratchpad(step) if step.next == next && step.prev != next
+      ));
+    }
+  }
+
+  #[test]
+  fn stash_step_needs_exactly_one_direction() {
+    for command in [
+      "cycle-scratchpad",
+      "cycle-scratchpad --next --prev",
+      "reorder-scratchpad",
+    ] {
+      assert!(
+        InvokeCommand::try_parse_from(
+          std::iter::once("").chain(command.split_whitespace())
+        )
+        .is_err(),
+        "{command}"
+      );
+    }
+  }
 }

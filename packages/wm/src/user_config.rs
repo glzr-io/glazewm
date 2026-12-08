@@ -3,7 +3,8 @@ use std::{collections::HashMap, env, fs, path::PathBuf};
 use anyhow::{Context, Result};
 use wm_common::{
   InvokeCommand, KeybindingConfig, MatchType, ParsedConfig,
-  WindowMatchConfig, WindowRuleConfig, WindowRuleEvent, WorkspaceConfig,
+  ScratchpadConfig, WindowMatchConfig, WindowRuleConfig, WindowRuleEvent,
+  WorkspaceConfig,
 };
 
 use crate::{
@@ -286,11 +287,6 @@ impl UserConfig {
     window: &WindowContainer,
     event: &WindowRuleEvent,
   ) -> Vec<WindowRuleConfig> {
-    let window_title = window.native_properties().title;
-    #[cfg(target_os = "windows")]
-    let window_class = window.native_properties().class_name;
-    let window_process = window.native_properties().process_name;
-
     let pending_window_rules = self
       .window_rules_by_event
       .get(event)
@@ -298,52 +294,76 @@ impl UserConfig {
       .iter()
       .filter(|rule| {
         // Skip if window has already ran the rule.
-        if window.done_window_rules().contains(rule) {
-          return false;
-        }
-
-        // Check if the window matches the rule.
-        rule.match_window.iter().any(|match_config| {
-          let is_process_match = match_config
-            .window_process
-            .as_ref()
-            .is_none_or(|match_type| {
-              // TODO: Temp fix for matching Zebar on both platforms with
-              // the same process name. Consider using lowercase for every
-              // `equals` match type.
-              if window_process == "Zebar" {
-                match_type.is_match("Zebar")
-                  || match_type.is_match("zebar")
-              } else {
-                match_type.is_match(&window_process)
-              }
-            });
-
-          let is_class_match = {
-            #[cfg(target_os = "windows")]
-            {
-              match_config.window_class.as_ref().is_none_or(|match_type| {
-                match_type.is_match(&window_class)
-              })
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-              match_config.window_class.is_none()
-            }
-          };
-
-          let is_title_match = match_config
-            .window_title
-            .as_ref()
-            .is_none_or(|match_type| match_type.is_match(&window_title));
-
-          is_process_match && is_class_match && is_title_match
-        })
+        !window.done_window_rules().contains(rule)
+          && Self::window_matches(window, &rule.match_window)
       })
       .cloned()
       .collect::<Vec<_>>();
 
     pending_window_rules
+  }
+
+  /// Whether the window matches any of the given match configs (as used
+  /// by window rules and scratchpads).
+  ///
+  /// Returns `false` if `match_configs` is empty.
+  pub fn window_matches(
+    window: &WindowContainer,
+    match_configs: &[WindowMatchConfig],
+  ) -> bool {
+    let window_title = window.native_properties().title;
+    #[cfg(target_os = "windows")]
+    let window_class = window.native_properties().class_name;
+    let window_process = window.native_properties().process_name;
+
+    match_configs.iter().any(|match_config| {
+      let is_process_match = match_config
+        .window_process
+        .as_ref()
+        .is_none_or(|match_type| {
+          // TODO: Temp fix for matching Zebar on both platforms with
+          // the same process name. Consider using lowercase for every
+          // `equals` match type.
+          if window_process == "Zebar" {
+            match_type.is_match("Zebar") || match_type.is_match("zebar")
+          } else {
+            match_type.is_match(&window_process)
+          }
+        });
+
+      let is_class_match = {
+        #[cfg(target_os = "windows")]
+        {
+          match_config
+            .window_class
+            .as_ref()
+            .is_none_or(|match_type| match_type.is_match(&window_class))
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+          match_config.window_class.is_none()
+        }
+      };
+
+      let is_title_match = match_config
+        .window_title
+        .as_ref()
+        .is_none_or(|match_type| match_type.is_match(&window_title));
+
+      is_process_match && is_class_match && is_title_match
+    })
+  }
+
+  /// Gets the config of the scratchpad with the given name.
+  pub fn scratchpad_config(
+    &self,
+    name: &str,
+  ) -> Option<&ScratchpadConfig> {
+    self
+      .value
+      .scratchpads
+      .iter()
+      .find(|scratchpad| scratchpad.name == name)
   }
 
   pub fn inactive_workspace_configs(

@@ -14,17 +14,19 @@ use wm_common::{
 };
 #[cfg(target_os = "windows")]
 use wm_platform::NativeWindowWindowsExt;
+use wm_platform::WindowZOrder;
 #[cfg(target_os = "windows")]
-use wm_platform::{CornerStyle, OpacityValue};
-use wm_platform::{Rect, WindowZOrder};
+use wm_platform::{CornerStyle, OpacityValue, Rect};
 
 #[cfg(target_os = "windows")]
 use crate::animations::{
   focus_animation, move_animation_steps, slide_start_frame, AnimationKind,
-  FocusAnimation, SlideSide,
+  FocusAnimation,
 };
 use crate::{
-  animations::{WindowAnimations, WorkspaceSlide},
+  animations::{
+    ScratchpadReveal, SlideSide, WindowAnimations, WorkspaceSlide,
+  },
   models::{Container, WindowContainer},
   traits::{
     CommonGetters, PositionGetters, TilingDirectionGetters, WindowGetters,
@@ -54,8 +56,10 @@ pub fn platform_sync(
     queue_accordion_ancestors_to_redraw(&focused_container, state);
   }
 
-  // A workspace switch is only animated by the sync that follows it.
+  // A workspace switch or scratchpad reveal is only animated by the sync
+  // that follows it.
   let workspace_slide = state.pending_workspace_slide.take();
+  let scratchpad_reveal = state.pending_scratchpad_reveal.take();
 
   let instant_accordion = state
     .pending_sync
@@ -69,6 +73,7 @@ pub fn platform_sync(
     redraw_containers(
       &focused_container,
       workspace_slide.as_ref(),
+      scratchpad_reveal,
       instant_accordion,
       state,
       config,
@@ -416,6 +421,7 @@ fn windows_to_bring_to_front(
 fn redraw_containers(
   focused_container: &Container,
   workspace_slide: Option<&WorkspaceSlide>,
+  scratchpad_reveal: Option<ScratchpadReveal>,
   instant_accordion: Option<Uuid>,
   state: &mut WmState,
   config: &UserConfig,
@@ -536,8 +542,16 @@ fn redraw_containers(
         && window.display_state() == DisplayState::Showing
     });
 
+    // A scratchpad window only slides in while it's being shown.
+    let reveal = scratchpad_reveal.filter(|reveal| {
+      reveal.window_id == window.id()
+        && window.display_state() == DisplayState::Showing
+    });
+
     let move_hint = if let Some(slide) = slide_in {
       MoveHint::SlideIn(slide)
+    } else if let Some(reveal) = reveal {
+      MoveHint::Reveal(reveal.side)
     } else if instant_accordion.is_some_and(|accordion_id| {
       window
         .ancestors()
@@ -646,33 +660,19 @@ fn reposition_window(
   if config.value.general.hide_method == HideMethod::PlaceInCorner
     && !is_visible
   {
-    const VISIBLE_SLIVER: i32 = 1;
-
     let monitor_rect = window
       .monitor()
       .context("No monitor.")?
       .native_properties()
       .working_area;
 
-    let frame = window.native_properties().frame;
-
-    let position_y = monitor_rect.bottom - VISIBLE_SLIVER;
-    let position_x = match hide_corner {
-      HideCorner::BottomLeft => {
-        monitor_rect.left + VISIBLE_SLIVER - frame.width()
-      }
-      HideCorner::BottomRight => monitor_rect.right - VISIBLE_SLIVER,
-    };
-
     // Even though the window size is unchanged, `NativeWindow::set_frame`
     // is used instead of `NativeWindow::reposition` because the latter
     // resulted in occasional incorrect positionings on macOS.
-    window.native().set_frame(&Rect::from_xy(
-      position_x,
-      position_y,
-      frame.width(),
-      frame.height(),
-    ))?;
+    window.native().set_frame(
+      &hide_corner
+        .hidden_frame(&monitor_rect, &window.native_properties().frame),
+    )?;
 
     return Ok(());
   }
@@ -833,6 +833,10 @@ enum MoveHint<'a> {
   /// Slides in as part of a workspace switch (`workspace_switch`).
   SlideIn(&'a WorkspaceSlide),
 
+  /// Slides in from the given side as a scratchpad being shown
+  /// (`scratchpad`).
+  Reveal(SlideSide),
+
   /// Positioned instantly, without a move animation.
   Instant,
 }
@@ -882,6 +886,11 @@ fn move_animation_start(
     MoveHint::SlideIn(workspace_slide) => {
       return is_positionable
         .then(|| slide_in_start(window, target, workspace_slide, config))
+        .flatten();
+    }
+    MoveHint::Reveal(side) => {
+      return is_positionable
+        .then(|| reveal_start(window, target, side, config))
         .flatten();
     }
     MoveHint::Default => {}
@@ -1023,6 +1032,37 @@ fn slide_in_start(
     animate_size: false,
     config: switch_config.slide(),
     delay,
+  })
+}
+
+/// Gets where a scratchpad window being shown starts sliding in from:
+/// slightly past its target, toward the given side.
+#[cfg(target_os = "windows")]
+fn reveal_start(
+  window: &WindowContainer,
+  target: &Rect,
+  side: SlideSide,
+  config: &UserConfig,
+) -> Option<MoveAnimationStart> {
+  // With `HideMethod::PlaceInCorner`, a window only counts as shown once a
+  // move event places it outside the corner, and the events of its own
+  // animation are ignored.
+  if config.value.general.hide_method == HideMethod::PlaceInCorner {
+    return None;
+  }
+
+  let workspace_rect = window.workspace()?.max_workspace_rect().ok()?;
+
+  Some(MoveAnimationStart {
+    from: slide_start_frame(
+      target,
+      side,
+      workspace_rect.width(),
+      workspace_rect.height(),
+    ),
+    animate_size: false,
+    config: config.value.animations.scratchpad.clone(),
+    delay: Duration::ZERO,
   })
 }
 

@@ -3,8 +3,12 @@ use tracing::{info, warn};
 use wm_common::WindowState;
 
 use crate::{
-  commands::container::{
-    move_container_within_tree, replace_container, resize_tiling_container,
+  commands::{
+    container::{
+      move_container_within_tree, replace_container,
+      resize_tiling_container,
+    },
+    scratchpad::release_scratchpad,
   },
   models::{Container, InsertionTarget, WindowContainer},
   traits::{CommonGetters, TilingSizeGetters, WindowGetters},
@@ -28,6 +32,10 @@ pub fn update_window_state(
   }
 
   info!("Updating window state: {:?}.", target_state);
+
+  if releases_scratchpad(&target_state) {
+    release_scratchpad(window.id(), state, config);
+  }
 
   match target_state {
     WindowState::Tiling => set_tiling(&window, state, config),
@@ -199,5 +207,46 @@ fn set_non_tiling(
 
       Ok(non_tiling_window.into())
     }
+  }
+}
+
+/// Whether a scratchpad window changed to the given state turns back into
+/// a normal window.
+///
+/// Only tiling does, since the window then has a place in the layout. A
+/// maximized or fullscreen scratchpad stays one: it goes back to floating
+/// when it's restored, and `toggle-scratchpad` still hides it.
+fn releases_scratchpad(target_state: &WindowState) -> bool {
+  *target_state == WindowState::Tiling
+}
+
+#[cfg(test)]
+mod tests {
+  use wm_common::{
+    FloatingStateConfig, FullscreenStateConfig, WindowState,
+  };
+
+  use super::releases_scratchpad;
+
+  /// Owner's bug report: a scratchpad made fullscreen and back was no
+  /// longer a scratchpad, so `toggle-scratchpad` launched a new window
+  /// instead of hiding it.
+  #[test]
+  fn only_tiling_releases_a_scratchpad() {
+    assert!(releases_scratchpad(&WindowState::Tiling));
+
+    for maximized in [false, true] {
+      assert!(!releases_scratchpad(&WindowState::Fullscreen(
+        FullscreenStateConfig {
+          maximized,
+          ..FullscreenStateConfig::default()
+        }
+      )));
+    }
+
+    assert!(!releases_scratchpad(&WindowState::Floating(
+      FloatingStateConfig::default()
+    )));
+    assert!(!releases_scratchpad(&WindowState::Minimized));
   }
 }
