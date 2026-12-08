@@ -114,11 +114,19 @@ pub trait CommonGetters {
   }
 
   /// Children in order of last focus.
+  ///
+  /// The iterator ends after the least recently focused child, so it's
+  /// safe to search with e.g. `find_map`.
   fn child_focus_order(&self) -> Box<dyn Iterator<Item = Container> + '_> {
     let child_focus_order = self.borrow_child_focus_order();
+    let mut index = 0;
 
     Box::new(std::iter::from_fn(move || {
-      for child_id in child_focus_order.iter() {
+      // Resume after the previously returned child, skipping IDs that no
+      // longer belong to a child.
+      while let Some(child_id) = child_focus_order.get(index) {
+        index += 1;
+
         if let Some(child) = self.child_by_id(child_id) {
           return Some(child);
         }
@@ -374,4 +382,65 @@ macro_rules! impl_common_getters {
       }
     }
   };
+}
+
+#[cfg(test)]
+mod tests {
+  use wm_platform::Direction;
+
+  use super::CommonGetters;
+  use crate::{
+    commands::container::set_focused_descendant,
+    models::{Monitor, NonTilingWindow, TilingWindow, Workspace},
+    traits::TilingDirectionGetters,
+  };
+
+  /// Creates a workspace with two tiling windows and a non-tiling window,
+  /// where the non-tiling window was focused last and the second tiling
+  /// window before it.
+  fn mock_workspace() -> (Monitor, Workspace, Vec<TilingWindow>) {
+    let windows = (0..2)
+      .map(|_| TilingWindow::mock().call())
+      .collect::<Vec<_>>();
+    let floating_window = NonTilingWindow::mock().call();
+
+    let workspace = Workspace::mock()
+      .tiling_containers(windows.iter().cloned().map(Into::into).collect())
+      .non_tiling_windows(vec![floating_window.clone()])
+      .call();
+    let monitor =
+      Monitor::mock().workspaces(vec![workspace.clone()]).call();
+
+    set_focused_descendant(&windows[1].clone().into(), None);
+    set_focused_descendant(&floating_window.into(), None);
+
+    (monitor, workspace, windows)
+  }
+
+  #[test]
+  fn child_focus_order_yields_each_child_once() {
+    let (_monitor, workspace, _windows) = mock_workspace();
+
+    // `take` keeps a regression from hanging the test.
+    let children =
+      workspace.child_focus_order().take(10).collect::<Vec<_>>();
+    assert_eq!(children.len(), 3);
+
+    let mut ids =
+      children.iter().map(CommonGetters::id).collect::<Vec<_>>();
+    ids.dedup();
+    assert_eq!(ids.len(), 3);
+  }
+
+  #[test]
+  fn child_in_direction_skips_non_tiling_children() {
+    let (_monitor, workspace, windows) = mock_workspace();
+
+    // Up is across the horizontal workspace, so the last focused tiling
+    // child is returned. This used to hang.
+    let child = workspace
+      .child_in_direction(&Direction::Up)
+      .expect("a tiling child");
+    assert_eq!(child.id(), windows[1].id());
+  }
 }
