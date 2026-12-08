@@ -7,7 +7,8 @@ use std::{
 use anyhow::Context;
 use uuid::Uuid;
 use wm_common::{
-  ContainerDto, GapsConfig, TilingDirection, WorkspaceConfig, WorkspaceDto,
+  ContainerDto, GapsConfig, TilingDirection, TilingLayout,
+  WorkspaceConfig, WorkspaceDto,
 };
 use wm_platform::{Rect, RectDelta};
 
@@ -32,14 +33,21 @@ struct WorkspaceInner {
   config: WorkspaceConfig,
   gaps_config: GapsConfig,
   tiling_direction: TilingDirection,
+  tiling_layout: TilingLayout,
 }
 
 impl Workspace {
+  /// Creates a workspace from its `WorkspaceConfig`.
+  ///
+  /// The workspace starts with the configured `tiling_layout`, or the
+  /// default `TilingLayout` if none is configured.
   pub fn new(
     config: WorkspaceConfig,
     gaps_config: GapsConfig,
     tiling_direction: TilingDirection,
   ) -> Self {
+    let tiling_layout = config.tiling_layout.clone().unwrap_or_default();
+
     let workspace = WorkspaceInner {
       id: Uuid::new_v4(),
       parent: None,
@@ -48,6 +56,7 @@ impl Workspace {
       config,
       gaps_config,
       tiling_direction,
+      tiling_layout,
     };
 
     Self(Rc::new(RefCell::new(workspace)))
@@ -173,6 +182,7 @@ impl Workspace {
       x: rect.x(),
       y: rect.y(),
       tiling_direction: self.tiling_direction(),
+      tiling_layout: self.tiling_layout(),
     }))
   }
 }
@@ -195,5 +205,57 @@ impl std::fmt::Display for Workspace {
       self.config().name,
       self.tiling_direction(),
     )
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use wm_common::{
+    GapsConfig, TilingDirection, TilingLayout, WorkspaceConfig,
+  };
+
+  use super::Workspace;
+  use crate::traits::TilingDirectionGetters;
+
+  /// Parses a `WorkspaceConfig` from a YAML string.
+  fn parse_config(yaml: &str) -> WorkspaceConfig {
+    serde_yaml::from_str(yaml).expect("Workspace config should parse.")
+  }
+
+  /// Creates a workspace from the given `WorkspaceConfig`.
+  fn create_workspace(config: WorkspaceConfig) -> Workspace {
+    Workspace::new(
+      config,
+      GapsConfig::default(),
+      TilingDirection::Horizontal,
+    )
+  }
+
+  #[test]
+  fn parses_tiling_layout() {
+    let config = parse_config("name: '3'\ntiling_layout: 'accordion'");
+    assert_eq!(config.tiling_layout, Some(TilingLayout::Accordion));
+
+    let config = parse_config("name: '3'\ntiling_layout: 'tiles'");
+    assert_eq!(config.tiling_layout, Some(TilingLayout::Tiles));
+  }
+
+  #[test]
+  fn missing_tiling_layout_is_none() {
+    let config = parse_config("name: '3'");
+    assert_eq!(config.tiling_layout, None);
+  }
+
+  #[test]
+  fn new_workspace_uses_configured_tiling_layout() {
+    let config = parse_config("name: '3'\ntiling_layout: 'accordion'");
+    let workspace = create_workspace(config);
+    assert_eq!(workspace.tiling_layout(), TilingLayout::Accordion);
+  }
+
+  #[test]
+  fn new_workspace_without_tiling_layout_uses_default() {
+    let workspace = create_workspace(parse_config("name: '3'"));
+    assert_eq!(workspace.tiling_layout(), TilingLayout::default());
   }
 }

@@ -54,6 +54,10 @@ gaps:
     bottom: '20px'
     left: '20px'
 
+  # How far windows hidden behind the focused window in an accordion
+  # layout peek out from under it.
+  accordion_padding: '30px'
+
 window_effects:
   # Visual effects to apply to the focused window.
   focused_window:
@@ -130,6 +134,9 @@ workspaces:
   - name: '7'
   - name: '8'
   - name: '9'
+    # Optional layout the workspace starts with: 'tiles' (default) or
+    # 'accordion'. Uncomment to open this workspace as an accordion.
+    # tiling_layout: 'accordion'
 
 window_rules:
   - commands: ['ignore']
@@ -217,9 +224,19 @@ keybindings:
     bindings: ['alt+shift+p']
 
   # Change tiling direction. This determines where new tiling windows will
-  # be inserted.
+  # be inserted. Within an accordion, this flips the accordion instead.
   - commands: ['toggle-tiling-direction']
     bindings: ['alt+v']
+
+  # Change the layout of the focused window's parent container. An
+  # accordion stacks the windows on top of each other, with the ones behind
+  # the focused window peeking out. The first argument that doesn't match
+  # the current layout is applied, so pressing a key again toggles the
+  # direction.
+  - commands: ['set-tiling-layout accordion horizontal vertical']
+    bindings: ['alt+oem_comma']
+  - commands: ['set-tiling-layout tiles horizontal vertical']
+    bindings: ['alt+oem_question']
 
   # Change focus from tiling windows -> floating -> fullscreen.
   - commands: ['wm-cycle-focus']

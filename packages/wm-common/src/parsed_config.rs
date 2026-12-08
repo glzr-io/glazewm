@@ -4,7 +4,7 @@ use wm_platform::{
   RectDelta,
 };
 
-use crate::app_command::InvokeCommand;
+use crate::{app_command::InvokeCommand, TilingLayout};
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all(serialize = "camelCase"))]
@@ -49,6 +49,10 @@ pub struct GapsConfig {
   /// Gap between window and the screen edge if there is only one window
   /// in the workspace
   pub single_window_outer_gap: Option<RectDelta>,
+
+  /// How far windows hidden behind the focused window in an accordion
+  /// layout peek out from under it.
+  pub accordion_padding: LengthValue,
 }
 
 impl Default for GapsConfig {
@@ -56,6 +60,7 @@ impl Default for GapsConfig {
     GapsConfig {
       scale_with_dpi: true,
       inner_gap: LengthValue::from_px(0),
+      accordion_padding: LengthValue::from_px(30),
       outer_gap: RectDelta::new(
         LengthValue::from_px(0),
         LengthValue::from_px(0),
@@ -385,6 +390,14 @@ pub struct WorkspaceConfig {
 
   #[serde(default = "default_bool::<false>")]
   pub keep_alive: bool,
+
+  /// Tiling layout the workspace starts with when it is created.
+  ///
+  /// `None` uses the default layout (`TilingLayout::Tiles`). Only applies
+  /// on creation; a live workspace keeps whatever layout it was switched
+  /// to, including across config reloads.
+  #[serde(default)]
+  pub tiling_layout: Option<TilingLayout>,
 }
 
 /// Helper function for setting a default value for a boolean field.

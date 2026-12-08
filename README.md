@@ -232,6 +232,10 @@ gaps:
     right: "20px"
     bottom: "20px"
     left: "20px"
+
+  # How far windows hidden behind the focused window in an accordion
+  # layout peek out from under it.
+  accordion_padding: "30px"
 ```
 
 ### Config: Workspaces
@@ -255,6 +259,11 @@ workspaces:
 
     # Optionally prevent workspace from being deactivated when empty.
     keep_alive: false
+
+    # Optional layout the workspace starts with: 'tiles' (default) or
+    # 'accordion'. It can still be changed later with `set-tiling-layout`
+    # or `toggle-tiling-layout`, and is not reset on config reload.
+    tiling_layout: "tiles"
 ```
 
 ### Config: Window rules

@@ -27,9 +27,16 @@ pub fn flatten_child_split_containers(
     if tiling_children.len() == 1 {
       // Handle case where the parent is a split container and has a
       // single split container child.
+      // The parent takes over the arrangement of the split container.
+      // The split child usually has the opposite tiling direction, but
+      // not always: a split with a different layout (e.g. an accordion)
+      // can have the same direction as its parent.
       if let Some(split_child) = tiling_children[0].as_split() {
+        let split_direction = split_child.tiling_direction();
+        let split_layout = split_child.tiling_layout();
         flatten_split_container(split_child.clone())?;
-        parent.set_tiling_direction(parent.tiling_direction().inverse());
+        parent.set_tiling_direction(split_direction);
+        parent.set_tiling_layout(split_layout);
       }
     } else {
       let split_children = tiling_children
@@ -37,8 +44,11 @@ pub fn flatten_child_split_containers(
         .filter_map(|child| child.as_split().cloned())
         .collect::<Vec<_>>();
 
+      // A split child is only redundant if it arranges its children the
+      // same way as the parent.
       for split_child in split_children.iter().filter(|split_child| {
         split_child.tiling_direction() == parent.tiling_direction()
+          && split_child.tiling_layout() == parent.tiling_layout()
       }) {
         // Additionally flatten redundant top-level split containers in
         // the child.

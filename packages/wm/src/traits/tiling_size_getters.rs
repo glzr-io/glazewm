@@ -41,6 +41,34 @@ pub trait TilingSizeGetters: CommonGetters {
     ))
   }
 
+  /// Gets the accordion padding in pixels along the given tiling
+  /// direction.
+  fn accordion_padding(
+    &self,
+    tiling_direction: &TilingDirection,
+  ) -> anyhow::Result<i32> {
+    let monitor = self.monitor().context("No monitor.")?;
+    let monitor_rect = monitor.native_properties().bounds;
+    let gaps_config = self.gaps_config();
+
+    let scale_factor = if gaps_config.scale_with_dpi {
+      monitor.native_properties().scale_factor
+    } else {
+      1.
+    };
+
+    let monitor_length = match tiling_direction {
+      TilingDirection::Horizontal => monitor_rect.width(),
+      TilingDirection::Vertical => monitor_rect.height(),
+    };
+
+    Ok(
+      gaps_config
+        .accordion_padding
+        .to_px(monitor_length, Some(scale_factor)),
+    )
+  }
+
   /// Gets the container to resize when resizing a tiling window.
   fn container_to_resize(
     &self,

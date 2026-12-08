@@ -2,8 +2,8 @@ use anyhow::Context;
 #[cfg(target_os = "windows")]
 use wm_common::WindowEffectConfig;
 use wm_common::{
-  CursorJumpTrigger, DisplayState, HideCorner, HideMethod, UniqueExt,
-  WindowState, WmEvent,
+  CursorJumpTrigger, DisplayState, HideCorner, HideMethod, TilingLayout,
+  UniqueExt, WindowState, WmEvent,
 };
 #[cfg(target_os = "windows")]
 use wm_platform::NativeWindowWindowsExt;
@@ -13,7 +13,9 @@ use wm_platform::{Rect, WindowZOrder};
 
 use crate::{
   models::{Container, WindowContainer},
-  traits::{CommonGetters, PositionGetters, WindowGetters},
+  traits::{
+    CommonGetters, PositionGetters, TilingDirectionGetters, WindowGetters,
+  },
   user_config::UserConfig,
   wm_state::WmState,
 };
@@ -27,6 +29,14 @@ pub fn platform_sync(
 
   if state.pending_sync.needs_focus_update() {
     sync_focus(&focused_container, state)?;
+  }
+
+  // Focus might have moved within an accordion, which changes where its
+  // children are placed.
+  if state.pending_sync.needs_focus_update()
+    || !state.pending_sync.workspaces_to_reorder().is_empty()
+  {
+    queue_accordion_ancestors_to_redraw(&focused_container, state);
   }
 
   if !state.pending_sync.containers_to_redraw().is_empty()
@@ -108,6 +118,32 @@ fn sync_focus(
   });
 
   Ok(())
+}
+
+/// Queues the children of every accordion that contains the focused
+/// tiling window for redraw.
+///
+/// The focused child of an accordion is inset from its siblings, so its
+/// siblings need to be repositioned when focus moves between them.
+fn queue_accordion_ancestors_to_redraw(
+  focused_container: &Container,
+  state: &mut WmState,
+) {
+  if !focused_container.is_tiling_window() {
+    return;
+  }
+
+  let accordions = focused_container
+    .ancestors()
+    .filter_map(|ancestor| ancestor.as_direction_container().ok())
+    .filter(|ancestor| ancestor.tiling_layout() == TilingLayout::Accordion)
+    .collect::<Vec<_>>();
+
+  for accordion in accordions {
+    state
+      .pending_sync
+      .queue_containers_to_redraw(accordion.tiling_children());
+  }
 }
 
 /// Finds windows that should be brought to the top of their workspace's
