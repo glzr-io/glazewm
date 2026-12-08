@@ -312,6 +312,68 @@ window_effects:
       color: "#d3d3d3"
 ```
 
+### Config: Animations
+
+Window animations are opt-in via the `animations` option. All are off by default, and each one is switched on or off on its own with its own duration and easing. Pick the ones you like: moves can slide, windows can grow into fullscreen, accordions and workspaces can slide on switch, and the window that gains focus can fade in, have its border glow, or both. Changes apply on `wm-reload-config`.
+
+> Note: Animations are exclusive to Windows. The `glow` effect needs Windows 11.
+
+```yaml
+animations:
+  # Slide windows to their new position (e.g. when moving a window).
+  window_move:
+    enabled: true
+    duration_ms: 150
+    # Allowed values: 'linear', 'ease_out_quad', 'ease_out_cubic',
+    # 'ease_in_out_cubic', 'ease_out_back' (overshoots like a spring).
+    easing: "ease_out_cubic"
+
+  # Grow or shrink windows when entering or leaving fullscreen.
+  fullscreen:
+    enabled: true
+    duration_ms: 150
+    easing: "ease_out_cubic"
+
+  # Animate the newly focused window of an accordion. Within an accordion,
+  # this replaces the `window_focus` fade (its glow still applies).
+  accordion_focus:
+    enabled: true
+    # Allowed values: 'fade' (fades in without moving), 'slide' (slides
+    # into place from the side it was peeking out on).
+    style: "fade"
+    duration_ms: 150
+    easing: "ease_out_quad"
+    # Opacity that 'fade' starts from.
+    fade_from: "60%"
+
+  # Slide in the windows of a workspace when switching to it, from the
+  # side of the switch. The focused window of an accordion slides in
+  # first, and the rest follow outward from it one after another, each
+  # from its own side. The previous workspace still hides instantly.
+  # Not supported with `hide_method: 'place_in_corner'`.
+  workspace_switch:
+    enabled: false
+    duration_ms: 150
+    easing: "ease_out_cubic"
+    # Time between the windows of an accordion starting to slide in.
+    accordion_stagger_ms: 200
+
+  # Animate the window that gains focus.
+  window_focus:
+    enabled: true
+    # Allowed values: 'fade', 'glow'. Effects can be combined. 'fade'
+    # only applies to floating and fullscreen windows: tiled windows
+    # are already visible (see `accordion_focus` for accordions).
+    effects: ["fade"]
+    duration_ms: 150
+    easing: "ease_out_quad"
+    # Opacity that 'fade' starts from.
+    fade_from: "60%"
+    # Border color that 'glow' starts from. It fades to the focused
+    # window's border color.
+    glow_color: "#ffffff"
+```
+
 ### Config: Window behavior
 
 The `window_behavior` config option exists to customize the states that a window can be in (`tiling`, `floating`, `minimized`, and `fullscreen`).

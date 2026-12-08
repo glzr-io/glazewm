@@ -58,6 +58,61 @@ gaps:
   # layout peek out from under it.
   accordion_padding: '30px'
 
+# Window animations. All are off by default and each is switched on or
+# off on its own; enable the ones you like.
+# ** Exclusive to Windows.
+animations:
+  # Slide windows to their new position (e.g. when moving a window).
+  window_move:
+    enabled: false
+    duration_ms: 150
+    # Allowed values: 'linear', 'ease_out_quad', 'ease_out_cubic',
+    # 'ease_in_out_cubic', 'ease_out_back' (overshoots like a spring).
+    easing: 'ease_out_cubic'
+
+  # Grow or shrink windows when entering or leaving fullscreen.
+  fullscreen:
+    enabled: false
+    duration_ms: 150
+    easing: 'ease_out_cubic'
+
+  # Animate the newly focused window of an accordion.
+  accordion_focus:
+    enabled: false
+    # Allowed values: 'fade' (fades in without moving), 'slide' (slides
+    # into place from the side it was peeking out on).
+    style: 'fade'
+    duration_ms: 150
+    easing: 'ease_out_quad'
+    # Opacity that 'fade' starts from.
+    fade_from: '60%'
+
+  # Slide in the windows of a workspace when switching to it, from the
+  # side of the switch. The focused window of an accordion slides in
+  # first, and the rest follow outward from it one after another, each
+  # from its own side. The previous workspace still hides instantly.
+  workspace_switch:
+    enabled: false
+    duration_ms: 150
+    easing: 'ease_out_cubic'
+    # Time between the windows of an accordion starting to slide in.
+    accordion_stagger_ms: 200
+
+  # Animate the window that gains focus.
+  window_focus:
+    enabled: false
+    # Allowed values: 'fade', 'glow'. Effects can be combined, like
+    # ['fade', 'glow']. 'glow' is exclusive to Windows 11. 'fade' only
+    # applies to floating and fullscreen windows: tiled windows are
+    # already visible (see `accordion_focus` for accordions).
+    effects: ['fade']
+    duration_ms: 150
+    easing: 'ease_out_quad'
+    # Opacity that 'fade' starts from.
+    fade_from: '60%'
+    # Border color that 'glow' starts from.
+    glow_color: '#ffffff'
+
 window_effects:
   # Visual effects to apply to the focused window.
   focused_window:

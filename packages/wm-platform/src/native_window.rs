@@ -323,6 +323,17 @@ pub trait NativeWindowWindowsExt {
     &self,
     opacity_delta: &Delta<OpacityValue>,
   ) -> crate::Result<()>;
+
+  /// Makes the window fully opaque and removes its `WS_EX_LAYERED` style,
+  /// then asks it to repaint.
+  ///
+  /// Unlike setting the transparency to 100%, this returns the window to
+  /// the way it was before any transparency was applied.
+  ///
+  /// # Platform-specific
+  ///
+  /// This method is only available on Windows.
+  fn clear_transparency(&self) -> crate::Result<()>;
 }
 
 #[cfg(target_os = "windows")]
@@ -427,6 +438,10 @@ impl NativeWindowWindowsExt for NativeWindow {
     opacity_delta: &Delta<OpacityValue>,
   ) -> crate::Result<()> {
     self.inner.adjust_transparency(opacity_delta)
+  }
+
+  fn clear_transparency(&self) -> crate::Result<()> {
+    self.inner.clear_transparency()
   }
 }
 

@@ -45,7 +45,8 @@ pub enum WmEvent {
   UserConfigChanged {
     config_path: String,
     config_string: String,
-    parsed_config: ParsedConfig,
+    // Boxed, since the config is much larger than the other events.
+    parsed_config: Box<ParsedConfig>,
   },
   WindowManaged {
     managed_window: ContainerDto,
