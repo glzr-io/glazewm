@@ -91,6 +91,14 @@ setx GLAZEWM_CONFIG_PATH "C:\<PATH_TO_CONFIG>\config.yaml"
 
 With the benefit of using a custom path being that you can choose a different name for the config file, such as `glazewm.yaml`.
 
+The WM and its CLI talk over a local IPC server on port `6123` by default. To run on another port (e.g. to run a second instance for testing), set the `GLAZEWM_IPC_PORT` environment variable for both the WM and the CLI:
+
+```sh
+setx GLAZEWM_IPC_PORT 6124
+```
+
+An invalid value is ignored with a warning, and the default port is used.
+
 ### Config: General
 
 ```yaml
