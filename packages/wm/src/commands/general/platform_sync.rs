@@ -16,7 +16,7 @@ use wm_common::{
 use wm_platform::NativeWindowWindowsExt;
 #[cfg(target_os = "windows")]
 use wm_platform::{CornerStyle, OpacityValue};
-use wm_platform::{Rect, WindowZOrder};
+use wm_platform::{Rect, WindowId, WindowZOrder};
 
 #[cfg(target_os = "windows")]
 use crate::animations::{
@@ -353,18 +353,33 @@ fn animate_accordion_focus(
   Ok(())
 }
 
+/// Gets whether a window is always shown above all other windows.
+fn is_shown_on_top(window: &WindowContainer) -> bool {
+  match window.state() {
+    WindowState::Floating(config) => config.shown_on_top,
+    WindowState::Fullscreen(config) => config.shown_on_top,
+    _ => false,
+  }
+}
+
 /// Finds windows that should be brought to the top of their workspace's
-/// z-order.
+/// z-order, with the z-order to give each.
 ///
 /// Windows are brought to front if they match the focused window's state
 /// (floating/tiling) and any of these conditions are met:
 ///  * Focus has changed to a different window.
 ///  * Focused window's state has changed (e.g. tiling -> floating).
 ///  * Focused window has moved to a different workspace.
+///
+/// Returns the windows of each workspace in focus order (most recently
+/// focused first), each placed right after the one before it: windows
+/// that overlap (e.g. in an accordion) keep the order they were last
+/// focused in. Applied in this order, no window is ever placed above one
+/// that ends up above it, so nothing flashes on top in between.
 fn windows_to_bring_to_front(
   focused_container: &Container,
   state: &WmState,
-) -> anyhow::Result<Vec<WindowContainer>> {
+) -> anyhow::Result<Vec<(WindowContainer, WindowZOrder)>> {
   let focused_workspace =
     focused_container.workspace().context("No workspace.")?;
 
@@ -390,26 +405,65 @@ fn windows_to_bring_to_front(
         .next()
         .and_then(|container| container.as_window_container().ok());
 
-      match focused_descendant {
-        Some(focused_descendant) => workspace
-          .descendants()
-          .filter_map(|descendant| descendant.as_window_container().ok())
-          .filter(|window| {
-            let is_floating_or_tiling = matches!(
-              window.state(),
-              WindowState::Floating(_) | WindowState::Tiling
-            );
+      let Some(focused_descendant) = focused_descendant else {
+        return vec![];
+      };
 
-            is_floating_or_tiling
-              && window.state().is_same_state(&focused_descendant.state())
-          })
-          .collect(),
-        None => vec![],
-      }
+      // Any window missing from the focus order goes last.
+      let windows = workspace
+        .descendant_focus_order()
+        .chain(workspace.descendants())
+        .unique_by(CommonGetters::id)
+        .filter_map(|descendant| descendant.as_window_container().ok())
+        .filter(|window| {
+          let is_floating_or_tiling = matches!(
+            window.state(),
+            WindowState::Floating(_) | WindowState::Tiling
+          );
+
+          is_floating_or_tiling
+            && window.state().is_same_state(&focused_descendant.state())
+        });
+
+      let windows = windows.collect::<Vec<_>>();
+      let z_orders = stacked_z_orders(
+        windows
+          .iter()
+          .map(|window| (window.native().id(), is_shown_on_top(window))),
+      );
+
+      windows.into_iter().zip(z_orders).collect::<Vec<_>>()
     })
     .collect::<Vec<_>>();
 
   Ok(windows_to_bring_to_front)
+}
+
+/// Gets the z-orders that stack windows in the given order, from the
+/// top: the first goes above all other windows that aren't shown on top,
+/// and each next one right after the one before it.
+///
+/// Takes each window's ID and whether it's shown on top. Windows shown on
+/// top are never placed after, as a window placed after one of them would
+/// become topmost too.
+fn stacked_z_orders(
+  windows: impl IntoIterator<Item = (WindowId, bool)>,
+) -> Vec<WindowZOrder> {
+  let mut previous = None;
+
+  windows
+    .into_iter()
+    .map(|(id, is_shown_on_top)| {
+      let z_order =
+        previous.map_or(WindowZOrder::Normal, WindowZOrder::AfterWindow);
+
+      if !is_shown_on_top {
+        previous = Some(id);
+      }
+
+      z_order
+    })
+    .collect()
 }
 
 #[allow(clippy::too_many_lines)]
@@ -421,13 +475,42 @@ fn redraw_containers(
   config: &UserConfig,
 ) -> anyhow::Result<()> {
   let windows_to_redraw = state.windows_to_redraw();
-  let windows_to_bring_to_front =
+  let front_z_orders =
     windows_to_bring_to_front(focused_container, state)?;
+
+  // Gets the z-order of a window: above all others if it's shown on top,
+  // else its place among the windows brought to front, if it's one.
+  let z_order_of = |window: &WindowContainer| {
+    if is_shown_on_top(window) {
+      return Some(WindowZOrder::TopMost);
+    }
+
+    front_z_orders
+      .iter()
+      .find(|(front_window, _)| front_window.id() == window.id())
+      .map(|(_, z_order)| z_order.clone())
+  };
+
+  // Restack the windows brought to front first, most recently focused
+  // first (see `windows_to_bring_to_front`). Redrawn windows get the same
+  // z-order again with their position below, which leaves it unchanged.
+  //
+  // NOTE: macOS doesn't have a robust public API for setting the z-order
+  // of a window. See `NativeWindow::raise` for more details.
+  #[cfg(target_os = "windows")]
+  for (window, _) in &front_z_orders {
+    if let Some(z_order) = z_order_of(window) {
+      tracing::info!("Updating window z-order: {window}");
+
+      if let Err(err) = window.native().set_z_order(&z_order) {
+        tracing::warn!("Failed to set window z-order: {}", err);
+      }
+    }
+  }
 
   let windows_to_update = {
     let mut windows = windows_to_redraw
       .iter()
-      .chain(&windows_to_bring_to_front)
       .unique_by(|window| window.id())
       .collect::<Vec<_>>();
 
@@ -453,8 +536,6 @@ fn redraw_containers(
   let monitors_by_hide_corner = state.monitors_by_hide_corner();
 
   for window in windows_to_update.iter().rev() {
-    let should_bring_to_front = windows_to_bring_to_front.contains(window);
-
     let workspace =
       window.workspace().context("Window has no workspace.")?;
 
@@ -465,51 +546,7 @@ fn redraw_containers(
       .map(|(_, hide_corner)| hide_corner)
       .context("Monitor not found in hide corner map.")?;
 
-    // Whether the window should be shown above all other windows.
-    let z_order = match window.state() {
-      WindowState::Floating(config) if config.shown_on_top => {
-        WindowZOrder::TopMost
-      }
-      WindowState::Fullscreen(config) if config.shown_on_top => {
-        WindowZOrder::TopMost
-      }
-      _ if should_bring_to_front => {
-        let focused_descendant = workspace
-          .descendant_focus_order()
-          .next()
-          .and_then(|container| container.as_window_container().ok());
-
-        if let Some(focused_descendant) = focused_descendant {
-          if window.id() == focused_descendant.id() {
-            WindowZOrder::Normal
-          } else {
-            WindowZOrder::AfterWindow(focused_descendant.native().id())
-          }
-        } else {
-          WindowZOrder::Normal
-        }
-      }
-      _ => WindowZOrder::Normal,
-    };
-
-    // Set the z-order of the window.
-    //
-    // NOTE: macOS doesn't have a robust public API for setting the z-order
-    // of a window. See `NativeWindow::raise` for more details.
-    #[cfg(target_os = "windows")]
-    if should_bring_to_front && !windows_to_redraw.contains(window) {
-      tracing::info!("Updating window z-order: {window}");
-
-      if let Err(err) = window.native().set_z_order(&z_order) {
-        tracing::warn!("Failed to set window z-order: {}", err);
-      }
-    }
-
-    // Skip updating the window's position if it only required a z-order
-    // change.
-    if !windows_to_redraw.contains(window) {
-      continue;
-    }
+    let z_order = z_order_of(window).unwrap_or(WindowZOrder::Normal);
 
     // Transition display state depending on whether window will be
     // shown or hidden.
@@ -1461,7 +1498,53 @@ fn apply_transparency_effect(
 mod tests {
   use std::time::Duration;
 
-  use super::{accordion_slide_order, accordion_slide_step};
+  use wm_platform::{WindowId, WindowZOrder};
+
+  use super::{
+    accordion_slide_order, accordion_slide_step, stacked_z_orders,
+  };
+
+  /// Bug report: focusing a window beside an accordion placed every
+  /// accordion window right after the focused one, the least recently
+  /// focused first, so the hidden one flashed on top of the shown one (and
+  /// sometimes stayed there).
+  #[test]
+  fn windows_are_stacked_in_focus_order() {
+    let z_orders = stacked_z_orders([
+      (WindowId(1), false),
+      (WindowId(2), false),
+      (WindowId(3), false),
+    ]);
+
+    assert_eq!(
+      z_orders,
+      vec![
+        WindowZOrder::Normal,
+        WindowZOrder::AfterWindow(WindowId(1)),
+        WindowZOrder::AfterWindow(WindowId(2)),
+      ]
+    );
+  }
+
+  #[test]
+  fn windows_shown_on_top_are_never_placed_after() {
+    let z_orders = stacked_z_orders([
+      (WindowId(1), true),
+      (WindowId(2), false),
+      (WindowId(3), true),
+      (WindowId(4), false),
+    ]);
+
+    assert_eq!(
+      z_orders,
+      vec![
+        WindowZOrder::Normal,
+        WindowZOrder::Normal,
+        WindowZOrder::AfterWindow(WindowId(2)),
+        WindowZOrder::AfterWindow(WindowId(2)),
+      ]
+    );
+  }
 
   #[test]
   fn focused_accordion_window_slides_in_first() {
