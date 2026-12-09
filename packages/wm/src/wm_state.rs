@@ -12,6 +12,7 @@ use wm_platform::{
 use wm_platform::{NativeWindowWindowsExt, OpacityValue};
 
 use crate::{
+  animations::{WindowAnimations, WorkspaceSlide},
   commands::{
     container::set_focused_descendant,
     general::platform_sync,
@@ -48,6 +49,12 @@ pub struct WmState {
   /// effects from the previous window rather than all windows when focus
   /// changes.
   pub prev_effects_window: Option<WindowContainer>,
+
+  /// Window animations that are currently running.
+  pub animations: WindowAnimations,
+
+  /// Workspace switch to animate on the next platform sync.
+  pub pending_workspace_slide: Option<WorkspaceSlide>,
 
   /// Time since a previously focused window was unmanaged or minimized.
   ///
@@ -88,6 +95,8 @@ impl WmState {
       dispatcher,
       pending_sync: PendingSync::default(),
       prev_effects_window: None,
+      animations: WindowAnimations::default(),
+      pending_workspace_slide: None,
       recent_workspace_name: None,
       unmanaged_or_minimized_timestamp: None,
       binding_modes: Vec::new(),
@@ -683,6 +692,10 @@ impl WmState {
 
 impl Drop for WmState {
   fn drop(&mut self) {
+    // Stop animations before resetting windows, so that no animation frame
+    // lands after the reset.
+    self.animations.cancel_all();
+
     let managed_windows = self.windows();
 
     for window in &managed_windows {
@@ -697,6 +710,13 @@ impl Drop for WmState {
       // Reset any effects on Windows.
       #[cfg(target_os = "windows")]
       {
+        // Windows on hidden workspaces stay invisible after exit unless
+        // they're uncloaked, since `show` has no effect on cloaked
+        // windows. Uncloaking is a no-op for windows that aren't cloaked.
+        if let Err(err) = window.native().set_cloaked(false) {
+          warn!("Failed to uncloak window: {:?}", err);
+        }
+
         if let Err(err) = window.native().show() {
           warn!("Failed to show window: {:?}", err);
         }

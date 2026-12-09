@@ -4,11 +4,12 @@ use wm_platform::{
   RectDelta,
 };
 
-use crate::app_command::InvokeCommand;
+use crate::{app_command::InvokeCommand, AnimationEasing, TilingLayout};
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all(serialize = "camelCase"))]
 pub struct ParsedConfig {
+  pub animations: AnimationsConfig,
   pub binding_modes: Vec<BindingModeConfig>,
   pub gaps: GapsConfig,
   pub general: GeneralConfig,
@@ -17,6 +18,190 @@ pub struct ParsedConfig {
   pub window_effects: WindowEffectsConfig,
   pub window_rules: Vec<WindowRuleConfig>,
   pub workspaces: Vec<WorkspaceConfig>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default, rename_all(serialize = "camelCase"))]
+pub struct AnimationsConfig {
+  /// Animation of windows sliding to a new position (e.g. when a window
+  /// is moved or the tiling layout changes).
+  pub window_move: MoveAnimationConfig,
+
+  /// Animation of windows growing into or shrinking out of fullscreen.
+  pub fullscreen: MoveAnimationConfig,
+
+  /// Animation of the newly focused window of an accordion.
+  pub accordion_focus: AccordionFocusAnimationConfig,
+
+  /// Animation of the windows of a newly displayed workspace sliding in
+  /// from the side of the workspace switch. The previous workspace is
+  /// still hidden instantly.
+  pub workspace_switch: WorkspaceSwitchAnimationConfig,
+
+  /// Animation of the window that gains focus.
+  pub window_focus: WindowFocusAnimationConfig,
+}
+
+/// Config of an animation that moves or resizes a window.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, rename_all(serialize = "camelCase"))]
+pub struct MoveAnimationConfig {
+  /// Whether to enable the animation.
+  pub enabled: bool,
+
+  /// Duration of the animation in milliseconds.
+  pub duration_ms: u32,
+
+  /// Easing curve of the animation.
+  pub easing: AnimationEasing,
+}
+
+impl Default for MoveAnimationConfig {
+  fn default() -> Self {
+    MoveAnimationConfig {
+      enabled: false,
+      duration_ms: 150,
+      easing: AnimationEasing::EaseOutCubic,
+    }
+  }
+}
+
+/// Config of the animation of the windows of a newly displayed workspace
+/// sliding in.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, rename_all(serialize = "camelCase"))]
+pub struct WorkspaceSwitchAnimationConfig {
+  /// Whether to enable the animation.
+  pub enabled: bool,
+
+  /// Duration of each window's slide in milliseconds.
+  pub duration_ms: u32,
+
+  /// Easing curve of the animation.
+  pub easing: AnimationEasing,
+
+  /// Time in milliseconds between the windows of an accordion starting
+  /// to slide in, one after another.
+  pub accordion_stagger_ms: u32,
+}
+
+impl WorkspaceSwitchAnimationConfig {
+  /// Gets the config of a single window's slide.
+  #[must_use]
+  pub fn slide(&self) -> MoveAnimationConfig {
+    MoveAnimationConfig {
+      enabled: self.enabled,
+      duration_ms: self.duration_ms,
+      easing: self.easing,
+    }
+  }
+}
+
+impl Default for WorkspaceSwitchAnimationConfig {
+  fn default() -> Self {
+    WorkspaceSwitchAnimationConfig {
+      enabled: false,
+      duration_ms: 150,
+      easing: AnimationEasing::EaseOutCubic,
+      accordion_stagger_ms: 200,
+    }
+  }
+}
+
+/// Config of the animation of the newly focused window of an accordion.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, rename_all(serialize = "camelCase"))]
+pub struct AccordionFocusAnimationConfig {
+  /// Whether to enable the animation.
+  pub enabled: bool,
+
+  /// How the newly focused window appears.
+  pub style: AccordionFocusStyle,
+
+  /// Duration of the animation in milliseconds.
+  pub duration_ms: u32,
+
+  /// Easing curve of the animation.
+  pub easing: AnimationEasing,
+
+  /// Opacity that the `fade` style starts from.
+  pub fade_from: OpacityValue,
+}
+
+impl Default for AccordionFocusAnimationConfig {
+  fn default() -> Self {
+    AccordionFocusAnimationConfig {
+      enabled: false,
+      style: AccordionFocusStyle::Fade,
+      duration_ms: 150,
+      easing: AnimationEasing::EaseOutQuad,
+      fade_from: OpacityValue(0.6),
+    }
+  }
+}
+
+/// How the newly focused window of an accordion appears.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccordionFocusStyle {
+  /// Fades the window in, without moving it.
+  Fade,
+
+  /// Slides the window into place from the side it was peeking out on.
+  Slide,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, rename_all(serialize = "camelCase"))]
+pub struct WindowFocusAnimationConfig {
+  /// Whether to enable the animation.
+  pub enabled: bool,
+
+  /// Effects to animate. Effects can be combined.
+  pub effects: Vec<FocusAnimationEffect>,
+
+  /// Duration of the animation in milliseconds.
+  pub duration_ms: u32,
+
+  /// Easing curve of the animation.
+  pub easing: AnimationEasing,
+
+  /// Opacity that the `fade` effect starts from.
+  pub fade_from: OpacityValue,
+
+  /// Border color that the `glow` effect starts from.
+  pub glow_color: Color,
+}
+
+impl Default for WindowFocusAnimationConfig {
+  fn default() -> Self {
+    WindowFocusAnimationConfig {
+      enabled: false,
+      effects: vec![FocusAnimationEffect::Fade],
+      duration_ms: 150,
+      easing: AnimationEasing::EaseOutQuad,
+      fade_from: OpacityValue(0.6),
+      glow_color: Color {
+        r: 255,
+        g: 255,
+        b: 255,
+        a: 255,
+      },
+    }
+  }
+}
+
+/// Effect animated on the window that gains focus.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FocusAnimationEffect {
+  /// Fades the window in from `fade_from` opacity.
+  ///
+  /// Skipped for tiling windows, which were already visible.
+  Fade,
+
+  /// Fades the window's border from `glow_color` to its focused color.
+  Glow,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -49,6 +234,10 @@ pub struct GapsConfig {
   /// Gap between window and the screen edge if there is only one window
   /// in the workspace
   pub single_window_outer_gap: Option<RectDelta>,
+
+  /// How far windows hidden behind the focused window in an accordion
+  /// layout peek out from under it.
+  pub accordion_padding: LengthValue,
 }
 
 impl Default for GapsConfig {
@@ -56,6 +245,7 @@ impl Default for GapsConfig {
     GapsConfig {
       scale_with_dpi: true,
       inner_gap: LengthValue::from_px(0),
+      accordion_padding: LengthValue::from_px(30),
       outer_gap: RectDelta::new(
         LengthValue::from_px(0),
         LengthValue::from_px(0),
@@ -385,6 +575,14 @@ pub struct WorkspaceConfig {
 
   #[serde(default = "default_bool::<false>")]
   pub keep_alive: bool,
+
+  /// Tiling layout the workspace starts with when it is created.
+  ///
+  /// `None` uses the default layout (`TilingLayout::Tiles`). Only applies
+  /// on creation; a live workspace keeps whatever layout it was switched
+  /// to, including across config reloads.
+  #[serde(default)]
+  pub tiling_layout: Option<TilingLayout>,
 }
 
 /// Helper function for setting a default value for a boolean field.
@@ -470,5 +668,59 @@ where
   #[cfg(not(target_os = "macos"))]
   {
     Ok(method)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::ParsedConfig;
+  use crate::AnimationEasing;
+
+  /// Parses a config from YAML.
+  fn parse(yaml: &str) -> ParsedConfig {
+    serde_yaml::from_str(yaml).expect("config should parse")
+  }
+
+  #[test]
+  fn sample_config_has_workspace_switch_animation() {
+    let config =
+      parse(include_str!("../../../resources/assets/sample-config.yaml"));
+    let workspace_switch = config.animations.workspace_switch;
+
+    assert!(!workspace_switch.enabled);
+    assert_eq!(workspace_switch.duration_ms, 150);
+    assert_eq!(workspace_switch.easing, AnimationEasing::EaseOutCubic);
+    assert_eq!(workspace_switch.accordion_stagger_ms, 200);
+  }
+
+  #[test]
+  fn parses_workspace_switch_animation() {
+    let config = parse(
+      "animations:
+  workspace_switch:
+    enabled: true
+    duration_ms: 300
+    easing: 'linear'
+    accordion_stagger_ms: 50
+",
+    );
+    let workspace_switch = config.animations.workspace_switch;
+
+    assert!(workspace_switch.enabled);
+    assert_eq!(workspace_switch.duration_ms, 300);
+    assert_eq!(workspace_switch.easing, AnimationEasing::Linear);
+    assert_eq!(workspace_switch.accordion_stagger_ms, 50);
+    assert_eq!(workspace_switch.slide().duration_ms, 300);
+  }
+
+  #[test]
+  fn workspace_switch_animation_fills_in_defaults() {
+    let config =
+      parse("animations:\n  workspace_switch:\n    enabled: true\n");
+    let workspace_switch = config.animations.workspace_switch;
+
+    assert!(workspace_switch.enabled);
+    assert_eq!(workspace_switch.accordion_stagger_ms, 200);
+    assert!(!parse("gaps: {}").animations.workspace_switch.enabled);
   }
 }

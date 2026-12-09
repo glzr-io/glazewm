@@ -1,5 +1,5 @@
 use ambassador::delegatable_trait;
-use wm_common::TilingDirection;
+use wm_common::{TilingDirection, TilingLayout};
 use wm_platform::Direction;
 
 use super::CommonGetters;
@@ -10,6 +10,12 @@ pub trait TilingDirectionGetters: CommonGetters {
   fn tiling_direction(&self) -> TilingDirection;
 
   fn set_tiling_direction(&self, tiling_direction: TilingDirection);
+
+  /// How the container's tiling children are arranged.
+  fn tiling_layout(&self) -> TilingLayout;
+
+  /// Sets how the container's tiling children are arranged.
+  fn set_tiling_layout(&self, tiling_layout: TilingLayout);
 
   /// Traverses down a container in search of a descendant in the given
   /// direction. For example, for `Direction::Right`, get the right-most
@@ -66,6 +72,14 @@ macro_rules! impl_tiling_direction_getters {
 
       fn set_tiling_direction(&self, tiling_direction: TilingDirection) {
         self.0.borrow_mut().tiling_direction = tiling_direction;
+      }
+
+      fn tiling_layout(&self) -> TilingLayout {
+        self.0.borrow().tiling_layout.clone()
+      }
+
+      fn set_tiling_layout(&self, tiling_layout: TilingLayout) {
+        self.0.borrow_mut().tiling_layout = tiling_layout;
       }
     }
   };

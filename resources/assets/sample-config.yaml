@@ -1,11 +1,12 @@
 general:
   # Commands to run when the WM has started. This is useful for running a
   # script or launching another application.
-  # Example: The below command launches Zebar.
+  # Example: `['shell-exec zebar']` launches Zebar. It's only added here on
+  # first launch if Zebar is installed.
   startup_commands: ['shell-exec zebar']
 
   # Commands to run just before the WM is shutdown.
-  # Example: The below command kills Zebar.
+  # Example: `['shell-exec taskkill /IM zebar.exe /F']` kills Zebar.
   shutdown_commands: ['shell-exec taskkill /IM zebar.exe /F']
 
   # Commands to run after the WM config is reloaded.
@@ -53,6 +54,65 @@ gaps:
     right: '20px'
     bottom: '20px'
     left: '20px'
+
+  # How far windows hidden behind the focused window in an accordion
+  # layout peek out from under it.
+  accordion_padding: '30px'
+
+# Window animations. All are off by default and each is switched on or
+# off on its own; enable the ones you like.
+# ** Exclusive to Windows.
+animations:
+  # Slide windows to their new position (e.g. when moving a window).
+  window_move:
+    enabled: false
+    duration_ms: 150
+    # Allowed values: 'linear', 'ease_out_quad', 'ease_out_cubic',
+    # 'ease_in_out_cubic', 'ease_out_back' (overshoots like a spring).
+    easing: 'ease_out_cubic'
+
+  # Grow or shrink windows when entering or leaving fullscreen.
+  fullscreen:
+    enabled: false
+    duration_ms: 150
+    easing: 'ease_out_cubic'
+
+  # Animate the newly focused window of an accordion.
+  accordion_focus:
+    enabled: false
+    # Allowed values: 'fade' (fades in without moving), 'slide' (slides
+    # into place from the side it was peeking out on).
+    style: 'fade'
+    duration_ms: 150
+    easing: 'ease_out_quad'
+    # Opacity that 'fade' starts from.
+    fade_from: '60%'
+
+  # Slide in the windows of a workspace when switching to it, from the
+  # side of the switch. The focused window of an accordion slides in
+  # first, and the rest follow outward from it one after another, each
+  # from its own side. The previous workspace still hides instantly.
+  workspace_switch:
+    enabled: false
+    duration_ms: 150
+    easing: 'ease_out_cubic'
+    # Time between the windows of an accordion starting to slide in.
+    accordion_stagger_ms: 200
+
+  # Animate the window that gains focus.
+  window_focus:
+    enabled: false
+    # Allowed values: 'fade', 'glow'. Effects can be combined, like
+    # ['fade', 'glow']. 'glow' is exclusive to Windows 11. 'fade' only
+    # applies to floating and fullscreen windows: tiled windows are
+    # already visible (see `accordion_focus` for accordions).
+    effects: ['fade']
+    duration_ms: 150
+    easing: 'ease_out_quad'
+    # Opacity that 'fade' starts from.
+    fade_from: '60%'
+    # Border color that 'glow' starts from.
+    glow_color: '#ffffff'
 
 window_effects:
   # Visual effects to apply to the focused window.
@@ -130,6 +190,9 @@ workspaces:
   - name: '7'
   - name: '8'
   - name: '9'
+    # Optional layout the workspace starts with: 'tiles' (default) or
+    # 'accordion'. Uncomment to open this workspace as an accordion.
+    # tiling_layout: 'accordion'
 
 window_rules:
   - commands: ['ignore']
@@ -217,9 +280,19 @@ keybindings:
     bindings: ['alt+shift+p']
 
   # Change tiling direction. This determines where new tiling windows will
-  # be inserted.
+  # be inserted. Within an accordion, this flips the accordion instead.
   - commands: ['toggle-tiling-direction']
     bindings: ['alt+v']
+
+  # Change the layout of the focused window's parent container. An
+  # accordion stacks the windows on top of each other, with the ones behind
+  # the focused window peeking out. The first argument that doesn't match
+  # the current layout is applied, so pressing a key again toggles the
+  # direction.
+  - commands: ['set-tiling-layout accordion horizontal vertical']
+    bindings: ['alt+oem_comma']
+  - commands: ['set-tiling-layout tiles horizontal vertical']
+    bindings: ['alt+oem_question']
 
   # Change focus from tiling windows -> floating -> fullscreen.
   - commands: ['wm-cycle-focus']

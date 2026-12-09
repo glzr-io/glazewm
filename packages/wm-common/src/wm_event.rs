@@ -4,7 +4,7 @@ use uuid::Uuid;
 use crate::{
   dtos::ContainerDto,
   parsed_config::{BindingModeConfig, ParsedConfig},
-  TilingDirection,
+  TilingDirection, TilingLayout,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -38,10 +38,15 @@ pub enum WmEvent {
     direction_container: ContainerDto,
     new_tiling_direction: TilingDirection,
   },
+  TilingLayoutChanged {
+    direction_container: ContainerDto,
+    new_tiling_layout: TilingLayout,
+  },
   UserConfigChanged {
     config_path: String,
     config_string: String,
-    parsed_config: ParsedConfig,
+    // Boxed, since the config is much larger than the other events.
+    parsed_config: Box<ParsedConfig>,
   },
   WindowManaged {
     managed_window: ContainerDto,

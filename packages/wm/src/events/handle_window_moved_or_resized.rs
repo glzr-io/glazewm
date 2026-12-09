@@ -10,6 +10,7 @@ use wm_platform::{LengthValue, MouseButton, RectDelta};
 use wm_platform::{NativeWindow, Rect};
 
 use crate::{
+  animations::AnimationKind,
   commands::{
     container::{flatten_split_container, move_container_within_tree},
     window::update_window_state,
@@ -75,6 +76,26 @@ pub fn handle_window_moved_or_resized(
 
     let old_is_maximized = window.native_properties().is_maximized;
     let is_maximized = try_warn!(window.native().is_maximized());
+
+    // Ignore events caused by the window's own move animation. Its
+    // in-between frames would otherwise be mistaken for the window being
+    // moved by the user or the app (e.g. a fullscreen window that's still
+    // growing would be restored from fullscreen). A window that got
+    // maximized or restored meanwhile wasn't moved by the animation, so
+    // the animation is stopped and the event handled.
+    if !is_interactive_start
+      && state
+        .animations
+        .is_animating(window.native().id(), AnimationKind::Move)
+    {
+      if old_is_maximized == is_maximized {
+        return Ok(());
+      }
+
+      state
+        .animations
+        .cancel(window.native().id(), AnimationKind::Move);
+    }
 
     // Ignore duplicate move/resize events. Window position changes can
     // trigger multiple events. For example, restoring from maximized can
@@ -169,6 +190,11 @@ pub fn handle_window_moved_or_resized(
 
     if is_drag_start {
       tracing::info!("Window started dragging: {window}");
+
+      // Stop sliding the window so that it follows the user's drag.
+      state
+        .animations
+        .cancel(window.native().id(), AnimationKind::Move);
 
       window.set_active_drag(Some(ActiveDrag {
         operation: None,

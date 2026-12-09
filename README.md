@@ -91,6 +91,14 @@ setx GLAZEWM_CONFIG_PATH "C:\<PATH_TO_CONFIG>\config.yaml"
 
 With the benefit of using a custom path being that you can choose a different name for the config file, such as `glazewm.yaml`.
 
+The WM and its CLI talk over a local IPC server on port `6123` by default. To run on another port (e.g. to run a second instance for testing), set the `GLAZEWM_IPC_PORT` environment variable for both the WM and the CLI:
+
+```sh
+setx GLAZEWM_IPC_PORT 6124
+```
+
+An invalid value is ignored with a warning, and the default port is used.
+
 ### Config: General
 
 ```yaml
@@ -232,6 +240,10 @@ gaps:
     right: "20px"
     bottom: "20px"
     left: "20px"
+
+  # How far windows hidden behind the focused window in an accordion
+  # layout peek out from under it.
+  accordion_padding: "30px"
 ```
 
 ### Config: Workspaces
@@ -255,6 +267,11 @@ workspaces:
 
     # Optionally prevent workspace from being deactivated when empty.
     keep_alive: false
+
+    # Optional layout the workspace starts with: 'tiles' (default) or
+    # 'accordion'. It can still be changed later with `set-tiling-layout`
+    # or `toggle-tiling-layout`, and is not reset on config reload.
+    tiling_layout: "tiles"
 ```
 
 ### Config: Window rules
@@ -301,6 +318,68 @@ window_effects:
     border:
       enabled: false
       color: "#d3d3d3"
+```
+
+### Config: Animations
+
+Window animations are opt-in via the `animations` option. All are off by default, and each one is switched on or off on its own with its own duration and easing. Pick the ones you like: moves can slide, windows can grow into fullscreen, accordions and workspaces can slide on switch, and the window that gains focus can fade in, have its border glow, or both. Changes apply on `wm-reload-config`.
+
+> Note: Animations are exclusive to Windows. The `glow` effect needs Windows 11.
+
+```yaml
+animations:
+  # Slide windows to their new position (e.g. when moving a window).
+  window_move:
+    enabled: true
+    duration_ms: 150
+    # Allowed values: 'linear', 'ease_out_quad', 'ease_out_cubic',
+    # 'ease_in_out_cubic', 'ease_out_back' (overshoots like a spring).
+    easing: "ease_out_cubic"
+
+  # Grow or shrink windows when entering or leaving fullscreen.
+  fullscreen:
+    enabled: true
+    duration_ms: 150
+    easing: "ease_out_cubic"
+
+  # Animate the newly focused window of an accordion. Within an accordion,
+  # this replaces the `window_focus` fade (its glow still applies).
+  accordion_focus:
+    enabled: true
+    # Allowed values: 'fade' (fades in without moving), 'slide' (slides
+    # into place from the side it was peeking out on).
+    style: "fade"
+    duration_ms: 150
+    easing: "ease_out_quad"
+    # Opacity that 'fade' starts from.
+    fade_from: "60%"
+
+  # Slide in the windows of a workspace when switching to it, from the
+  # side of the switch. The focused window of an accordion slides in
+  # first, and the rest follow outward from it one after another, each
+  # from its own side. The previous workspace still hides instantly.
+  # Not supported with `hide_method: 'place_in_corner'`.
+  workspace_switch:
+    enabled: false
+    duration_ms: 150
+    easing: "ease_out_cubic"
+    # Time between the windows of an accordion starting to slide in.
+    accordion_stagger_ms: 200
+
+  # Animate the window that gains focus.
+  window_focus:
+    enabled: true
+    # Allowed values: 'fade', 'glow'. Effects can be combined. 'fade'
+    # only applies to floating and fullscreen windows: tiled windows
+    # are already visible (see `accordion_focus` for accordions).
+    effects: ["fade"]
+    duration_ms: 150
+    easing: "ease_out_quad"
+    # Opacity that 'fade' starts from.
+    fade_from: "60%"
+    # Border color that 'glow' starts from. It fades to the focused
+    # window's border color.
+    glow_color: "#ffffff"
 ```
 
 ### Config: Window behavior

@@ -6,7 +6,7 @@ use tracing::Level;
 use uuid::Uuid;
 use wm_platform::{Delta, Direction, LengthValue, OpacityValue};
 
-use crate::TilingDirection;
+use crate::{TilingDirection, TilingLayoutArg};
 
 const VERSION: &str = env!("VERSION_NUMBER");
 
@@ -144,6 +144,7 @@ pub enum SubscribableEvent {
   MonitorUpdated,
   MonitorRemoved,
   TilingDirectionChanged,
+  TilingLayoutChanged,
   UserConfigChanged,
   WindowManaged,
   WindowUnmanaged,
@@ -235,6 +236,17 @@ pub enum InvokeCommand {
     #[clap(required = true)]
     tiling_direction: TilingDirection,
   },
+  /// Sets the layout and/or tiling direction of the focused container's
+  /// parent. With several arguments, applies the first one that doesn't
+  /// describe the current state (e.g. `accordion horizontal vertical`
+  /// switches to an accordion, then toggles its direction).
+  SetTilingLayout {
+    #[clap(required = true, num_args = 1.., value_enum)]
+    layouts: Vec<TilingLayoutArg>,
+  },
+  /// Toggles the layout of the focused container's parent between tiles
+  /// and accordion.
+  ToggleTilingLayout,
   WmCycleFocus {
     #[clap(long, default_value_t = false)]
     omit_floating: bool,

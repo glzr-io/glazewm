@@ -6,11 +6,17 @@ use windows::{
   core::PWSTR,
   Win32::{
     Foundation::{CloseHandle, BOOL, HWND, LPARAM, POINT, RECT},
-    Graphics::Dwm::{
-      DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_BORDER_COLOR,
-      DWMWA_CLOAKED, DWMWA_COLOR_NONE, DWMWA_EXTENDED_FRAME_BOUNDS,
-      DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_DONOTROUND,
-      DWMWCP_ROUND, DWMWCP_ROUNDSMALL,
+    Graphics::{
+      Dwm::{
+        DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_BORDER_COLOR,
+        DWMWA_CLOAKED, DWMWA_COLOR_NONE, DWMWA_EXTENDED_FRAME_BOUNDS,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_DONOTROUND,
+        DWMWCP_ROUND, DWMWCP_ROUNDSMALL,
+      },
+      Gdi::{
+        RedrawWindow, HRGN, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME,
+        RDW_INVALIDATE,
+      },
     },
     System::Threading::{
       OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
@@ -713,6 +719,39 @@ impl NativeWindow {
     };
 
     self.set_transparency(&OpacityValue::from_alpha(target_alpha))
+  }
+
+  /// Implements [`NativeWindowWindowsExt::clear_transparency`].
+  pub(crate) fn clear_transparency(&self) -> crate::Result<()> {
+    if !self.has_window_style_ex(WS_EX_LAYERED) {
+      return Ok(());
+    }
+
+    self.set_transparency(&OpacityValue::from_alpha(u8::MAX))?;
+
+    // SAFETY: `hwnd` is a window handle, and reading its extended style
+    // returns 0 if the window no longer exists.
+    let style = unsafe { GetWindowLongPtrW(self.hwnd(), GWL_EXSTYLE) };
+
+    #[allow(clippy::cast_possible_wrap)]
+    let new_style = style & !(WS_EX_LAYERED.0 as isize);
+
+    // Per the `WS_EX_LAYERED` docs, the window needs to be repainted after
+    // the style is removed.
+    // SAFETY: `hwnd` is a window handle; both calls fail gracefully if the
+    // window has since been destroyed.
+    unsafe {
+      SetWindowLongPtrW(self.hwnd(), GWL_EXSTYLE, new_style);
+      RedrawWindow(
+        self.hwnd(),
+        None,
+        HRGN::default(),
+        RDW_ERASE | RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN,
+      )
+      .ok()?;
+    }
+
+    Ok(())
   }
 
   /// Whether the window is cloaked. For some UWP apps, `WS_VISIBLE` will
