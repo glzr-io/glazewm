@@ -659,7 +659,7 @@ pub enum ScratchpadWorkspaceSwitch {
 
 /// Where a scratchpad is shown on the workspace.
 #[derive(
-  Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize,
+  Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum ScratchpadPosition {

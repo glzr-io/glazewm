@@ -4,7 +4,9 @@ use clap::{error::KindFormatter, Args, Parser, ValueEnum};
 use serde::{Deserialize, Deserializer, Serialize};
 use tracing::Level;
 use uuid::Uuid;
-use wm_platform::{Delta, Direction, LengthValue, OpacityValue};
+use wm_platform::{
+  Delta, Direction, LengthUnit, LengthValue, OpacityValue,
+};
 
 use crate::{TilingDirection, TilingLayoutArg};
 
@@ -265,6 +267,11 @@ pub enum InvokeCommand {
     #[clap(long)]
     name: Option<String>,
   },
+  /// Grows or shrinks the focused scratchpad by a step. A centered or
+  /// freely placed one changes both width and height around its center;
+  /// one at the left or right edge changes only its width, and one at
+  /// the top or bottom edge only its height, staying against its edge.
+  ResizeScratchpad(InvokeResizeScratchpadCommand),
   /// Makes the window sticky: it stays on screen when its monitor
   /// switches to another workspace. Tiling windows are made floating.
   SetSticky,
@@ -468,6 +475,54 @@ pub struct InvokeScratchpadStep {
   pub prev: bool,
 }
 
+/// Arguments of `resize-scratchpad`: exactly one of `--grow` and
+/// `--shrink`, and optionally the `--step` to resize by.
+#[derive(Args, Clone, Debug, PartialEq, Serialize)]
+pub struct InvokeResizeScratchpadCommand {
+  /// Makes the scratchpad larger.
+  #[clap(
+    long,
+    required_unless_present = "shrink",
+    conflicts_with = "shrink"
+  )]
+  pub grow: bool,
+
+  /// Makes the scratchpad smaller.
+  #[clap(long, required_unless_present = "grow")]
+  pub shrink: bool,
+
+  /// How much to resize by along each axis that changes, as a percentage
+  /// of the workspace's size along that axis or a pixel amount (e.g.
+  /// `5%` or `40px`). Must be larger than zero. Defaults to `5%`.
+  #[clap(long, value_parser = parse_resize_step)]
+  pub step: Option<LengthValue>,
+}
+
+/// Parses the `--step` of `resize-scratchpad`: a length larger than zero.
+fn parse_resize_step(value: &str) -> Result<LengthValue, String> {
+  let step = value
+    .parse::<LengthValue>()
+    .map_err(|err| err.to_string())?;
+
+  if step.amount > 0.0 {
+    Ok(step)
+  } else {
+    Err(format!("Step must be larger than zero, got '{value}'."))
+  }
+}
+
+impl InvokeResizeScratchpadCommand {
+  /// Gets the step to resize by: the given one, or else 5% of the
+  /// workspace's size along each axis.
+  #[must_use]
+  pub fn step_or_default(&self) -> LengthValue {
+    self.step.clone().unwrap_or(LengthValue {
+      amount: 0.05,
+      unit: LengthUnit::Percentage,
+    })
+  }
+}
+
 #[derive(Args, Clone, Debug, PartialEq, Serialize)]
 #[group(required = true, multiple = true)]
 pub struct InvokeResizeCommand {
@@ -520,6 +575,7 @@ pub struct InvokeUpdateWorkspaceConfig {
 #[cfg(test)]
 mod tests {
   use clap::Parser;
+  use wm_platform::LengthValue;
 
   use super::InvokeCommand;
 
@@ -571,6 +627,58 @@ mod tests {
       parse("reset-scratchpad"),
       InvokeCommand::ResetScratchpad { name: None }
     ));
+  }
+
+  #[test]
+  fn parses_resize_scratchpad_command() {
+    match parse("resize-scratchpad --grow") {
+      InvokeCommand::ResizeScratchpad(args) => {
+        assert!(args.grow && !args.shrink);
+        assert_eq!(args.step, None);
+        assert_eq!(args.step_or_default(), length("5%"));
+      }
+      other => panic!("expected resize-scratchpad, got {other:?}"),
+    }
+
+    for (command, step) in [
+      ("resize-scratchpad --shrink --step 40px", "40px"),
+      ("resize-scratchpad --step 10% --shrink", "10%"),
+    ] {
+      match parse(command) {
+        InvokeCommand::ResizeScratchpad(args) => {
+          assert!(args.shrink && !args.grow, "{command}");
+          assert_eq!(args.step_or_default(), length(step), "{command}");
+        }
+        other => panic!("expected resize-scratchpad, got {other:?}"),
+      }
+    }
+  }
+
+  #[test]
+  fn resize_scratchpad_needs_exactly_one_change_and_valid_step() {
+    for command in [
+      "resize-scratchpad",
+      "resize-scratchpad --step 5%",
+      "resize-scratchpad --grow --shrink",
+      "resize-scratchpad --grow --step",
+      "resize-scratchpad --grow --step big",
+      "resize-scratchpad --grow --step 0%",
+      "resize-scratchpad --grow --step 0px",
+      "resize-scratchpad --shrink --step=-5%",
+    ] {
+      assert!(
+        InvokeCommand::try_parse_from(
+          std::iter::once("").chain(command.split_whitespace())
+        )
+        .is_err(),
+        "{command}"
+      );
+    }
+  }
+
+  /// Parses a length such as `5%` or `40px`.
+  fn length(value: &str) -> LengthValue {
+    value.parse().expect("valid length")
   }
 
   #[test]

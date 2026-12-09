@@ -381,6 +381,14 @@ keybindings:
   - commands: ['reorder-scratchpad --next']
     bindings: ['alt+shift+oem_close_brackets']
 
+  # Grow or shrink the focused scratchpad by 5% of the workspace (or by
+  # e.g. `--step 40px`). One docked to an edge stays against it and only
+  # changes its width (left, right) or height (top, bottom).
+  - commands: ['resize-scratchpad --grow']
+    bindings: ['alt+oem_plus']
+  - commands: ['resize-scratchpad --shrink']
+    bindings: ['alt+shift+oem_plus']
+
   # Keep the focused window on screen, and on top, when switching
   # workspaces (e.g. a video call). It's made floating if it's tiling.
   - commands: ['toggle-sticky']

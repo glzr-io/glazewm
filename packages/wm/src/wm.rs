@@ -28,8 +28,8 @@ use crate::{
     scratchpad::{
       cycle_scratchpad, dock_scratchpad, hide_unfocused_scratchpads,
       release_scratchpad, remember_scratchpad_placement,
-      reorder_scratchpad, reset_scratchpad, send_to_scratchpad,
-      toggle_scratchpad,
+      reorder_scratchpad, reset_scratchpad, resize_scratchpad,
+      scratchpad_native_frame, send_to_scratchpad, toggle_scratchpad,
     },
     window::{
       follow_workspace_switches, ignore_window, is_sticky,
@@ -796,6 +796,25 @@ impl WindowManager {
         state,
         config,
       ),
+      InvokeCommand::ResizeScratchpad(args) => {
+        if let Ok(window) = subject_container.as_window_container() {
+          let actual_frame = scratchpad_native_frame(&window, state);
+
+          resize_scratchpad(
+            &window,
+            args.into(),
+            &args.step_or_default(),
+            actual_frame.as_ref(),
+            state,
+            config,
+          )
+        } else {
+          tracing::info!(
+            "Not resizing, focused container is not a scratchpad."
+          );
+          Ok(())
+        }
+      }
       InvokeCommand::SetSticky => {
         match subject_container.as_window_container() {
           Ok(window) => set_sticky(window, true, state, config),

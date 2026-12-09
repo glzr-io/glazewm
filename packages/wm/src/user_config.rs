@@ -462,6 +462,24 @@ impl UserConfig {
 }
 
 #[cfg(test)]
+impl UserConfig {
+  /// Creates a config from the given YAML, for tests. Options it leaves
+  /// out have their defaults.
+  pub fn mock(yaml: &str) -> Self {
+    let value: ParsedConfig =
+      serde_yaml::from_str(yaml).expect("valid test config");
+    let window_rules_by_event = Self::window_rules_by_event(&value);
+
+    Self {
+      path: PathBuf::new(),
+      value,
+      value_str: yaml.to_string(),
+      window_rules_by_event,
+    }
+  }
+}
+
+#[cfg(test)]
 mod tests {
   use wm_common::ParsedConfig;
 
