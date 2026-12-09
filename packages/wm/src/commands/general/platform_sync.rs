@@ -799,6 +799,10 @@ fn reposition_window(
             // first move. If we set the position twice, inconsistencies
             // after the first move are resolved.
             window.native().set_window_pos(z_order, &rect, swp_flags)?;
+
+            // The adjustment only applies to this move. Left set, it would
+            // keep later moves of the window from being animated.
+            window.set_has_pending_dpi_adjustment(false);
           }
         }
       }
