@@ -4,8 +4,12 @@ use wm_common::try_warn;
 use wm_platform::{MouseButton, MouseEvent};
 
 use crate::{
-  commands::container::set_focused_descendant, traits::CommonGetters,
-  user_config::UserConfig, wm_state::WmState,
+  commands::{
+    container::set_focused_descendant, scratchpad::scratchpad_has_focus,
+  },
+  traits::CommonGetters,
+  user_config::UserConfig,
+  wm_state::WmState,
 };
 #[cfg(target_os = "macos")]
 use crate::{
@@ -73,6 +77,12 @@ pub fn handle_mouse_move(
       || !state.is_focus_synced
       || !config.value.general.focus_follows_cursor
     {
+      return Ok(());
+    }
+
+    // A shown scratchpad keeps focus until another window is clicked or
+    // it's hidden (see `scratchpad_has_focus`).
+    if scratchpad_has_focus(state) {
       return Ok(());
     }
 

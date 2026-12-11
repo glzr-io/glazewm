@@ -1,11 +1,12 @@
 general:
   # Commands to run when the WM has started. This is useful for running a
   # script or launching another application.
-  # Example: The below command launches Zebar.
+  # Example: `['shell-exec zebar']` launches Zebar. It's only added here on
+  # first launch if Zebar is installed.
   startup_commands: ['shell-exec zebar']
 
   # Commands to run just before the WM is shutdown.
-  # Example: The below command kills Zebar.
+  # Example: `['shell-exec taskkill /IM zebar.exe /F']` kills Zebar.
   shutdown_commands: ['shell-exec taskkill /IM zebar.exe /F']
 
   # Commands to run after the WM config is reloaded.
@@ -53,6 +54,72 @@ gaps:
     right: '20px'
     bottom: '20px'
     left: '20px'
+
+  # How far windows hidden behind the focused window in an accordion
+  # layout peek out from under it.
+  accordion_padding: '30px'
+
+# Window animations. All are off by default and each is switched on or
+# off on its own; enable the ones you like.
+# ** Exclusive to Windows.
+animations:
+  # Slide windows to their new position (e.g. when moving a window).
+  window_move:
+    enabled: false
+    duration_ms: 150
+    # Allowed values: 'linear', 'ease_out_quad', 'ease_out_cubic',
+    # 'ease_in_out_cubic', 'ease_out_back' (overshoots like a spring).
+    easing: 'ease_out_cubic'
+
+  # Grow or shrink windows when entering or leaving fullscreen.
+  fullscreen:
+    enabled: false
+    duration_ms: 150
+    easing: 'ease_out_cubic'
+
+  # Animate the newly focused window of an accordion.
+  accordion_focus:
+    enabled: false
+    # Allowed values: 'fade' (fades in without moving), 'slide' (slides
+    # into place from the side it was peeking out on).
+    style: 'fade'
+    duration_ms: 150
+    easing: 'ease_out_quad'
+    # Opacity that 'fade' starts from.
+    fade_from: '60%'
+
+  # Slide in the windows of a workspace when switching to it, from the
+  # side of the switch. The focused window of an accordion slides in
+  # first, and the rest follow outward from it one after another, each
+  # from its own side. The previous workspace still hides instantly.
+  workspace_switch:
+    enabled: false
+    duration_ms: 150
+    easing: 'ease_out_cubic'
+    # Time between the windows of an accordion starting to slide in.
+    accordion_stagger_ms: 200
+
+  # Animate the window that gains focus.
+  window_focus:
+    enabled: false
+    # Allowed values: 'fade', 'glow'. Effects can be combined, like
+    # ['fade', 'glow']. 'glow' is exclusive to Windows 11. 'fade' only
+    # applies to floating and fullscreen windows: tiled windows are
+    # already visible (see `accordion_focus` for accordions).
+    effects: ['fade']
+    duration_ms: 150
+    easing: 'ease_out_quad'
+    # Opacity that 'fade' starts from.
+    fade_from: '60%'
+    # Border color that 'glow' starts from.
+    glow_color: '#ffffff'
+
+  # Slide in a hidden scratchpad window from the edge it's shown at (from
+  # above for centered ones).
+  scratchpad:
+    enabled: false
+    duration_ms: 150
+    easing: 'ease_out_cubic'
 
 window_effects:
   # Visual effects to apply to the focused window.
@@ -130,6 +197,9 @@ workspaces:
   - name: '7'
   - name: '8'
   - name: '9'
+    # Optional layout the workspace starts with: 'tiles' (default) or
+    # 'accordion'. Uncomment to open this workspace as an accordion.
+    # tiling_layout: 'accordion'
 
 window_rules:
   - commands: ['ignore']
@@ -157,6 +227,44 @@ window_rules:
       - window_process: { equals: 'POWERPNT' }
         window_class: { not_regex: 'PPTFrameClass' }
       - window_process: { equals: 'CleanShot X' }
+
+# Scratchpads are apps you keep at hand: each one stays hidden until you
+# press its key (`toggle-scratchpad --name <name>`), and then floats over
+# the focused workspace. Example of a terminal that slides up from the
+# bottom, on the `alt+oem_tilde` key, which is left free for one:
+#
+# keybindings:
+#   - commands: ['toggle-scratchpad --name terminal']
+#     bindings: ['alt+oem_tilde']
+#
+# scratchpads:
+#   - name: 'terminal'
+#     # Windows that can become this scratchpad (same as window rules).
+#     match:
+#       - window_process: { equals: 'WindowsTerminal' }
+#         window_title: { equals: 'scratchpad' }
+#     # Command to run when no matching window exists yet.
+#     launch: 'wt -w new --title scratchpad --suppressApplicationTitle'
+#     # Where it's shown: 'center' (default, like a large dialog), 'top' or
+#     # 'bottom' (a bar), or 'left' or 'right' (a sidebar).
+#     position: 'bottom'
+#     # Size as a percentage or pixel amount. Defaults depend on the
+#     # position: 70%x70% centered, 100%x40% for bars, 30%x100% for
+#     # sidebars.
+#     width: '100%'
+#     height: '40%'
+#     # Space between the scratchpad and the edges of the workspace.
+#     margin: '0px'
+#     # Whether to hide the scratchpad when another window gets focus.
+#     hide_on_focus_loss: false
+#     # Whether to keep the placement you give it by dragging or resizing
+#     # it. `reset-scratchpad` goes back to the placement above.
+#     remember_placement: true
+#     # When its monitor switches workspace while it's shown: 'stay'
+#     # (default, it's hidden with its workspace) or 'follow' (it moves
+#     # along to the new workspace).
+#     on_workspace_switch: 'stay'
+scratchpads: []
 
 binding_modes:
   # When enabled, the focused window can be resized via arrow keys or HJKL.
@@ -217,9 +325,19 @@ keybindings:
     bindings: ['alt+shift+p']
 
   # Change tiling direction. This determines where new tiling windows will
-  # be inserted.
+  # be inserted. Within an accordion, this flips the accordion instead.
   - commands: ['toggle-tiling-direction']
     bindings: ['alt+v']
+
+  # Change the layout of the focused window's parent container. An
+  # accordion stacks the windows on top of each other, with the ones behind
+  # the focused window peeking out. The first argument that doesn't match
+  # the current layout is applied, so pressing a key again toggles the
+  # direction.
+  - commands: ['set-tiling-layout accordion horizontal vertical']
+    bindings: ['alt+oem_comma']
+  - commands: ['set-tiling-layout tiles horizontal vertical']
+    bindings: ['alt+oem_question']
 
   # Change focus from tiling windows -> floating -> fullscreen.
   - commands: ['wm-cycle-focus']
@@ -240,6 +358,41 @@ keybindings:
   # Minimize focused window.
   - commands: ['toggle-minimized']
     bindings: ['alt+m']
+
+  # The stash: a pocket for any window you want out of the way for a
+  # while. `send-to-scratchpad` hides the focused window in it, and
+  # `toggle-scratchpad` shows and hides the stash's current window (the
+  # one sent, cycled to or hidden last). Use `toggle-scratchpad --name <name>`
+  # for a scratchpad defined above.
+  - commands: ['send-to-scratchpad']
+    bindings: ['alt+shift+oem_minus']
+  - commands: ['toggle-scratchpad']
+    bindings: ['alt+oem_minus']
+
+  # Show the previous or next window of the stash instead.
+  - commands: ['cycle-scratchpad --prev']
+    bindings: ['alt+oem_open_brackets']
+  - commands: ['cycle-scratchpad --next']
+    bindings: ['alt+oem_close_brackets']
+
+  # Move the stash's current window earlier or later in its order.
+  - commands: ['reorder-scratchpad --prev']
+    bindings: ['alt+shift+oem_open_brackets']
+  - commands: ['reorder-scratchpad --next']
+    bindings: ['alt+shift+oem_close_brackets']
+
+  # Grow or shrink the focused scratchpad by 5% of the workspace (or by
+  # e.g. `--step 40px`). One docked to an edge stays against it and only
+  # changes its width (left, right) or height (top, bottom).
+  - commands: ['resize-scratchpad --grow']
+    bindings: ['alt+oem_plus']
+  - commands: ['resize-scratchpad --shrink']
+    bindings: ['alt+shift+oem_plus']
+
+  # Keep the focused window on screen, and on top, when switching
+  # workspaces (e.g. a video call). It's made floating if it's tiling.
+  - commands: ['toggle-sticky']
+    bindings: ['alt+y']
 
   # Close focused window.
   - commands: ['close']

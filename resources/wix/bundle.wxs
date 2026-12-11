@@ -19,9 +19,10 @@
         ShowVersion="yes" />
     </BootstrapperApplication>
 
-    <!-- User input variable for whether to install GlazeWM and Zebar. -->
+    <!-- User input variable for whether to install GlazeWM and Zebar. Zebar
+         is opt-in: it adds a bar to the top of the screen. -->
     <Variable Name="Custom_InstallGlazeWM" Type="numeric" Value="1" bal:Overridable="yes" />
-    <Variable Name="Custom_InstallZebar" Type="numeric" Value="1" bal:Overridable="yes" />
+    <Variable Name="Custom_InstallZebar" Type="numeric" Value="0" bal:Overridable="yes" />
 
     <Chain>
       <!-- GlazeWM MSI for x64 architectures. -->
@@ -46,7 +47,7 @@
       <MsiPackage
         Id="Custom_ZebarPackageX64"
         SourceFile="out/zebar-x64.msi"
-        InstallCondition="(VersionNT64 AND NOT NativeMachine) OR (NativeMachine = 34404) AND (Custom_InstallZebar = 1)"
+        InstallCondition="((VersionNT64 AND NOT NativeMachine) OR (NativeMachine = 34404)) AND (Custom_InstallZebar = 1)"
         bal:DisplayInternalUICondition="1"
         Permanent="yes"
       >

@@ -25,8 +25,14 @@ pub fn handle_window_shown(
     } else {
       state.pending_sync.queue_container_to_redraw(window);
     }
-  } else if !state.ignored_windows.contains(&native_window) {
-    // If the window is not managed and not explicitly ignored, manage it.
+  } else if !state.ignored_windows.contains(&native_window)
+    && state
+      .scratchpads
+      .stashed_by_native(&native_window)
+      .is_none()
+  {
+    // If the window is not managed, not explicitly ignored and not a
+    // hidden scratchpad window, manage it.
     manage_window(native_window, None, state, config)?;
   }
 

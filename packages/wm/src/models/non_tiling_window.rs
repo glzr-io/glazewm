@@ -42,6 +42,16 @@ struct NonTilingWindowInner {
   has_custom_floating_placement: bool,
   done_window_rules: Vec<WindowRuleConfig>,
   active_drag: Option<ActiveDrag>,
+  sticky: Option<Sticky>,
+}
+
+/// Marks a sticky window (see `NonTilingWindow::is_sticky`), with what
+/// it had before it was made sticky, to restore once it no longer is.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Sticky {
+  /// Whether the window was kept on top of other windows before it was
+  /// made sticky, or `None` if it wasn't floating then.
+  pub shown_on_top_before: Option<bool>,
 }
 
 impl NonTilingWindow {
@@ -76,9 +86,29 @@ impl NonTilingWindow {
       has_custom_floating_placement,
       done_window_rules,
       active_drag,
+      sticky: None,
     };
 
     Self(Rc::new(RefCell::new(window)))
+  }
+
+  /// Whether the window is sticky, i.e. stays on screen when its monitor
+  /// switches to another workspace.
+  ///
+  /// The flag is kept across non-tiling states, but only takes effect
+  /// while the window is floating. It's lost when the window is tiled.
+  pub fn is_sticky(&self) -> bool {
+    self.0.borrow().sticky.is_some()
+  }
+
+  /// Gets the window's sticky marker, or `None` if it isn't sticky.
+  pub fn sticky(&self) -> Option<Sticky> {
+    self.0.borrow().sticky
+  }
+
+  /// Sets the window's sticky marker; `None` makes it no longer sticky.
+  pub fn set_sticky(&self, sticky: Option<Sticky>) {
+    self.0.borrow_mut().sticky = sticky;
   }
 
   pub fn insertion_target(&self) -> Option<InsertionTarget> {
@@ -137,6 +167,7 @@ impl NonTilingWindow {
       class_name: self.native_properties().class_name,
       process_name: self.native_properties().process_name,
       active_drag: self.active_drag(),
+      is_sticky: self.is_sticky(),
     }))
   }
 }

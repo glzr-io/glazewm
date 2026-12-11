@@ -185,6 +185,15 @@ pub trait NativeWindowWindowsExt {
   /// This method is only available on Windows.
   fn has_owner_window(&self) -> bool;
 
+  /// Whether the window is owned by the given window, directly or through
+  /// a chain of owner windows (e.g. a file picker opened by an app's main
+  /// window).
+  ///
+  /// # Platform-specific
+  ///
+  /// This method is only available on Windows.
+  fn is_owned_by(&self, owner: &NativeWindow) -> bool;
+
   /// Whether the window has the given window style flag(s) set.
   ///
   /// # Platform-specific
@@ -323,6 +332,17 @@ pub trait NativeWindowWindowsExt {
     &self,
     opacity_delta: &Delta<OpacityValue>,
   ) -> crate::Result<()>;
+
+  /// Makes the window fully opaque and removes its `WS_EX_LAYERED` style,
+  /// then asks it to repaint.
+  ///
+  /// Unlike setting the transparency to 100%, this returns the window to
+  /// the way it was before any transparency was applied.
+  ///
+  /// # Platform-specific
+  ///
+  /// This method is only available on Windows.
+  fn clear_transparency(&self) -> crate::Result<()>;
 }
 
 #[cfg(target_os = "windows")]
@@ -349,6 +369,10 @@ impl NativeWindowWindowsExt for NativeWindow {
 
   fn has_owner_window(&self) -> bool {
     self.inner.has_owner_window()
+  }
+
+  fn is_owned_by(&self, owner: &NativeWindow) -> bool {
+    self.inner.is_owned_by(&owner.inner)
   }
 
   fn has_window_style(&self, style: WINDOW_STYLE) -> bool {
@@ -427,6 +451,10 @@ impl NativeWindowWindowsExt for NativeWindow {
     opacity_delta: &Delta<OpacityValue>,
   ) -> crate::Result<()> {
     self.inner.adjust_transparency(opacity_delta)
+  }
+
+  fn clear_transparency(&self) -> crate::Result<()> {
+    self.inner.clear_transparency()
   }
 }
 

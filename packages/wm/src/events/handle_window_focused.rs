@@ -5,8 +5,8 @@ use wm_platform::NativeWindow;
 
 use crate::{
   commands::{
-    container::set_focused_descendant, window::run_window_rules,
-    workspace::focus_workspace,
+    container::set_focused_descendant, scratchpad::show_scratchpad,
+    window::run_window_rules, workspace::focus_workspace,
   },
   models::WorkspaceTarget,
   traits::{CommonGetters, WindowGetters},
@@ -39,6 +39,19 @@ pub fn handle_window_focused(
   if should_override_focus(state) {
     state.pending_sync.queue_focus_change();
     return Ok(());
+  }
+
+  // A hidden scratchpad window that gets focus (e.g. when its app is
+  // activated from the system tray) is shown.
+  if found_window.is_none() {
+    if let Some(window_id) = state
+      .scratchpads
+      .stashed_by_native(native_window)
+      .map(|entry| entry.window_id)
+    {
+      info!("Hidden scratchpad window focused.");
+      return show_scratchpad(window_id, state, config);
+    }
   }
 
   // Ignore the focus event if window is being hidden by the WM.

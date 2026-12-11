@@ -3,6 +3,7 @@ use tracing::info;
 
 use super::activate_workspace;
 use crate::{
+  animations::WorkspaceSlide,
   commands::{
     container::set_focused_descendant, workspace::deactivate_workspace,
   },
@@ -64,6 +65,14 @@ pub fn focus_workspace(
 
     set_focused_descendant(&container_to_focus, None);
     state.pending_sync.queue_focus_change();
+
+    // Slide in the windows of the workspace being displayed, from the
+    // side of the switch.
+    state.pending_workspace_slide = WorkspaceSlide::new(
+      target_workspace.id(),
+      config.workspace_config_index(&displayed_workspace.config().name),
+      config.workspace_config_index(&target_workspace.config().name),
+    );
 
     // Display the workspace to switch focus to.
     state

@@ -12,6 +12,7 @@ use wm_platform::{
 use wm_platform::{NativeWindowWindowsExt, OpacityValue};
 
 use crate::{
+  animations::{ScratchpadReveal, WindowAnimations, WorkspaceSlide},
   commands::{
     container::set_focused_descendant,
     general::platform_sync,
@@ -23,6 +24,7 @@ use crate::{
     WindowContainer, Workspace, WorkspaceTarget,
   },
   pending_sync::PendingSync,
+  scratchpads::{ScratchpadEntry, Scratchpads},
   traits::{CommonGetters, PositionGetters, WindowGetters},
   user_config::UserConfig,
 };
@@ -48,6 +50,19 @@ pub struct WmState {
   /// effects from the previous window rather than all windows when focus
   /// changes.
   pub prev_effects_window: Option<WindowContainer>,
+
+  /// Window animations that are currently running.
+  pub animations: WindowAnimations,
+
+  /// Workspace switch to animate on the next platform sync.
+  pub pending_workspace_slide: Option<WorkspaceSlide>,
+
+  /// Windows that belong to scratchpads, including hidden ones, which
+  /// are not in the container tree.
+  pub scratchpads: Scratchpads,
+
+  /// Scratchpad window to slide in on the next platform sync.
+  pub pending_scratchpad_reveal: Option<ScratchpadReveal>,
 
   /// Time since a previously focused window was unmanaged or minimized.
   ///
@@ -88,6 +103,10 @@ impl WmState {
       dispatcher,
       pending_sync: PendingSync::default(),
       prev_effects_window: None,
+      animations: WindowAnimations::default(),
+      pending_workspace_slide: None,
+      scratchpads: Scratchpads::default(),
+      pending_scratchpad_reveal: None,
       recent_workspace_name: None,
       unmanaged_or_minimized_timestamp: None,
       binding_modes: Vec::new(),
@@ -677,13 +696,68 @@ impl WmState {
     // Prune ignored windows that are no longer valid.
     self.ignored_windows.retain(NativeWindow::is_valid);
 
+    // Prune hidden scratchpad windows that are no longer valid.
+    for entry in self.scratchpads.remove_invalid_stashed() {
+      tracing::info!(
+        "Removing invalid scratchpad window: {:?}",
+        entry.name
+      );
+      self.emit_stashed_window_removed(&entry);
+    }
+
+    // Forget released scratchpad windows that are no longer managed.
+    let managed_ids = self
+      .windows()
+      .iter()
+      .map(CommonGetters::id)
+      .collect::<std::collections::HashSet<_>>();
+    self
+      .scratchpads
+      .retain_released(|window_id| managed_ids.contains(&window_id));
+
+    // A launched scratchpad whose window never appeared usually has a
+    // `match` that doesn't fit the app's window.
+    for name in self.scratchpads.expire_launches(std::time::Instant::now())
+    {
+      tracing::warn!(
+        "No window matching scratchpad '{name}' appeared after its launch \
+        command ran. Check its `match` config."
+      );
+    }
+
     Ok(())
+  }
+
+  /// Emits `WindowUnmanaged` for a hidden scratchpad window that is no
+  /// longer managed (e.g. because it was closed).
+  pub fn emit_stashed_window_removed(&self, entry: &ScratchpadEntry) {
+    self.emit_event(WmEvent::WindowUnmanaged {
+      unmanaged_id: entry.window_id,
+      #[allow(clippy::cast_possible_wrap, clippy::unnecessary_cast)]
+      unmanaged_handle: entry.native.id().0 as isize,
+    });
   }
 }
 
 impl Drop for WmState {
   fn drop(&mut self) {
-    let managed_windows = self.windows();
+    // Stop animations before resetting windows, so that no animation frame
+    // lands after the reset.
+    self.animations.cancel_all();
+
+    // Hidden scratchpad windows are reset like any other window, so that
+    // they're visible again after exit.
+    let managed_windows = self
+      .windows()
+      .into_iter()
+      .chain(
+        self
+          .scratchpads
+          .take_all_stashed()
+          .into_iter()
+          .map(WindowContainer::from),
+      )
+      .collect::<Vec<_>>();
 
     for window in &managed_windows {
       // Redraw windows to their intended positions. On macOS, this will
@@ -697,6 +771,13 @@ impl Drop for WmState {
       // Reset any effects on Windows.
       #[cfg(target_os = "windows")]
       {
+        // Windows on hidden workspaces stay invisible after exit unless
+        // they're uncloaked, since `show` has no effect on cloaked
+        // windows. Uncloaking is a no-op for windows that aren't cloaked.
+        if let Err(err) = window.native().set_cloaked(false) {
+          warn!("Failed to uncloak window: {:?}", err);
+        }
+
         if let Err(err) = window.native().show() {
           warn!("Failed to show window: {:?}", err);
         }

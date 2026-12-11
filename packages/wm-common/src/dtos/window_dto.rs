@@ -29,4 +29,9 @@ pub struct WindowDto {
   pub class_name: String,
   pub process_name: String,
   pub active_drag: Option<ActiveDrag>,
+
+  /// Whether the window stays on screen when its monitor switches to
+  /// another workspace. Only floating windows are moved along.
+  #[serde(default)]
+  pub is_sticky: bool,
 }

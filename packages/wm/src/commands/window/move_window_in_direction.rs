@@ -1,5 +1,5 @@
 use anyhow::Context;
-use wm_common::{TilingDirection, WindowState};
+use wm_common::{GapsConfig, TilingDirection, TilingLayout, WindowState};
 use wm_platform::{Direction, Rect};
 
 use crate::{
@@ -30,7 +30,7 @@ pub fn move_window_in_direction(
 ) -> anyhow::Result<()> {
   match window {
     WindowContainer::TilingWindow(window) => {
-      move_tiling_window(window, direction, state, config)
+      move_tiling_window(window, direction, state, &config.value.gaps)
     }
     WindowContainer::NonTilingWindow(non_tiling_window) => {
       match non_tiling_window.state() {
@@ -52,7 +52,7 @@ fn move_tiling_window(
   window_to_move: TilingWindow,
   direction: &Direction,
   state: &mut WmState,
-  config: &UserConfig,
+  gaps_config: &GapsConfig,
 ) -> anyhow::Result<()> {
   // Flatten the parent split container if it only contains the window.
   if let Some(split_parent) = window_to_move
@@ -85,6 +85,22 @@ fn move_tiling_window(
     }
   }
 
+  // The windows of an accordion overlap, so moving a window past the
+  // workspace's last one takes it out of the accordion and tiles it next
+  // to its former siblings. Moving it again then crosses monitors.
+  if has_matching_tiling_direction
+    && parent.is_workspace()
+    && parent.tiling_layout() == TilingLayout::Accordion
+    && window_to_move.tiling_siblings().count() > 0
+  {
+    return tile_beside_workspace_children(
+      window_to_move,
+      direction,
+      state,
+      gaps_config,
+    );
+  }
+
   // Attempt to move the window to workspace in given direction.
   if (has_matching_tiling_direction
     || window_to_move.tiling_siblings().count() == 0)
@@ -109,11 +125,11 @@ fn move_tiling_window(
   match target_ancestor {
     // If there is no suitable ancestor, then change the tiling direction
     // of the workspace.
-    None => invert_workspace_tiling_direction(
+    None => tile_beside_workspace_children(
       window_to_move,
       direction,
       state,
-      config,
+      gaps_config,
     ),
     // Otherwise, move the container into the given ancestor. This could
     // simply be the container's direct parent.
@@ -276,11 +292,19 @@ fn move_to_workspace_in_direction(
   Ok(())
 }
 
-fn invert_workspace_tiling_direction(
+/// Tiles the window next to the rest of its workspace, in the given
+/// direction.
+///
+/// The window's former siblings are wrapped in a split container that
+/// keeps the workspace's arrangement, and the workspace takes the tiling
+/// direction of the move with a tiles layout. This changes the tiling
+/// direction of the workspace when the move crosses it, and takes the
+/// window out of an accordion workspace when the move is along it.
+fn tile_beside_workspace_children(
   window_to_move: TilingWindow,
   direction: &Direction,
   state: &mut WmState,
-  config: &UserConfig,
+  gaps_config: &GapsConfig,
 ) -> anyhow::Result<()> {
   let workspace = window_to_move.workspace().context("No workspace.")?;
 
@@ -297,8 +321,11 @@ fn invert_workspace_tiling_direction(
   if workspace_children.len() > 1 {
     let split_container = SplitContainer::new(
       workspace.tiling_direction(),
-      config.value.gaps.clone(),
+      gaps_config.clone(),
     );
+
+    // The split container keeps the layout of the window's siblings.
+    split_container.set_tiling_layout(workspace.tiling_layout());
 
     wrap_in_split_container(
       &split_container,
@@ -307,8 +334,11 @@ fn invert_workspace_tiling_direction(
     )?;
   }
 
-  // Invert the tiling direction of the workspace.
-  workspace.set_tiling_direction(workspace.tiling_direction().inverse());
+  // The workspace now holds the moved window next to its former siblings,
+  // so it's tiled along the direction of the move.
+  workspace
+    .set_tiling_direction(TilingDirection::from_direction(direction));
+  workspace.set_tiling_layout(TilingLayout::Tiles);
 
   let target_index = match direction {
     Direction::Left | Direction::Up => 0,
@@ -523,4 +553,200 @@ fn snap_to_monitor_edge(
   };
 
   window_pos.translate_to_coordinates(x, y)
+}
+
+#[cfg(test)]
+mod tests {
+  use tokio::sync::mpsc;
+  use uuid::Uuid;
+  use wm_common::{GapsConfig, TilingDirection, TilingLayout};
+  use wm_platform::{Direction, Dispatcher};
+
+  use super::move_tiling_window;
+  use crate::{
+    commands::container::set_focused_descendant,
+    models::{Container, Monitor, TilingWindow, Workspace},
+    traits::{CommonGetters, TilingDirectionGetters},
+    wm_state::WmState,
+  };
+
+  /// Creates a workspace with tiling windows in the given layout.
+  fn mock_workspace(
+    window_count: usize,
+    tiling_direction: TilingDirection,
+    tiling_layout: TilingLayout,
+  ) -> (Monitor, Workspace, Vec<TilingWindow>) {
+    let windows = (0..window_count)
+      .map(|_| TilingWindow::mock().call())
+      .collect::<Vec<_>>();
+
+    let workspace = Workspace::mock()
+      .tiling_direction(tiling_direction)
+      .tiling_containers(windows.iter().cloned().map(Into::into).collect())
+      .call();
+
+    workspace.set_tiling_layout(tiling_layout);
+
+    let monitor =
+      Monitor::mock().workspaces(vec![workspace.clone()]).call();
+
+    (monitor, workspace, windows)
+  }
+
+  /// Moves the given window in the given direction.
+  fn move_window(window: &TilingWindow, direction: &Direction) {
+    let (event_tx, _event_rx) = mpsc::unbounded_channel();
+    let (exit_tx, _exit_rx) = mpsc::unbounded_channel();
+    let mut state = WmState::new(Dispatcher::mock(), event_tx, exit_tx);
+
+    set_focused_descendant(&window.clone().into(), None);
+
+    move_tiling_window(
+      window.clone(),
+      direction,
+      &mut state,
+      &GapsConfig::default(),
+    )
+    .unwrap();
+  }
+
+  /// Gets the IDs of the given container's children.
+  fn child_ids(container: &Container) -> Vec<Uuid> {
+    container.children().iter().map(CommonGetters::id).collect()
+  }
+
+  /// Gets the IDs of the given windows.
+  fn window_ids(windows: &[&TilingWindow]) -> Vec<Uuid> {
+    windows.iter().map(|window| window.id()).collect()
+  }
+
+  #[test]
+  fn moves_last_window_out_of_accordion() {
+    let (_monitor, workspace, windows) = mock_workspace(
+      3,
+      TilingDirection::Horizontal,
+      TilingLayout::Accordion,
+    );
+
+    move_window(&windows[2], &Direction::Right);
+
+    assert_eq!(workspace.tiling_direction(), TilingDirection::Horizontal);
+    assert_eq!(workspace.tiling_layout(), TilingLayout::Tiles);
+
+    let children = workspace.children();
+    assert_eq!(children.len(), 2);
+    assert_eq!(children[1].id(), windows[2].id());
+
+    let split = children[0].as_split().unwrap();
+    assert_eq!(split.tiling_direction(), TilingDirection::Horizontal);
+    assert_eq!(split.tiling_layout(), TilingLayout::Accordion);
+    assert_eq!(
+      child_ids(&split.clone().into()),
+      window_ids(&[&windows[0], &windows[1]])
+    );
+  }
+
+  #[test]
+  fn moves_first_window_out_of_accordion() {
+    let (_monitor, workspace, windows) = mock_workspace(
+      3,
+      TilingDirection::Horizontal,
+      TilingLayout::Accordion,
+    );
+
+    move_window(&windows[0], &Direction::Left);
+
+    assert_eq!(workspace.tiling_layout(), TilingLayout::Tiles);
+
+    let children = workspace.children();
+    assert_eq!(children.len(), 2);
+    assert_eq!(children[0].id(), windows[0].id());
+
+    let split = children[1].as_split().unwrap();
+    assert_eq!(split.tiling_layout(), TilingLayout::Accordion);
+    assert_eq!(
+      child_ids(&split.clone().into()),
+      window_ids(&[&windows[1], &windows[2]])
+    );
+  }
+
+  #[test]
+  fn tiles_two_window_accordion_on_move_out() {
+    let (_monitor, workspace, windows) = mock_workspace(
+      2,
+      TilingDirection::Horizontal,
+      TilingLayout::Accordion,
+    );
+
+    move_window(&windows[1], &Direction::Right);
+
+    assert_eq!(workspace.tiling_layout(), TilingLayout::Tiles);
+    assert_eq!(
+      child_ids(&workspace.clone().into()),
+      window_ids(&[&windows[0], &windows[1]])
+    );
+  }
+
+  #[test]
+  fn swaps_window_within_accordion() {
+    let (_monitor, workspace, windows) = mock_workspace(
+      3,
+      TilingDirection::Horizontal,
+      TilingLayout::Accordion,
+    );
+
+    move_window(&windows[0], &Direction::Right);
+
+    assert_eq!(workspace.tiling_layout(), TilingLayout::Accordion);
+    assert_eq!(
+      child_ids(&workspace.clone().into()),
+      window_ids(&[&windows[1], &windows[0], &windows[2]])
+    );
+  }
+
+  #[test]
+  fn moves_window_across_vertical_accordion() {
+    let (_monitor, workspace, windows) = mock_workspace(
+      3,
+      TilingDirection::Vertical,
+      TilingLayout::Accordion,
+    );
+
+    move_window(&windows[1], &Direction::Right);
+
+    assert_eq!(workspace.tiling_direction(), TilingDirection::Horizontal);
+    assert_eq!(workspace.tiling_layout(), TilingLayout::Tiles);
+
+    let children = workspace.children();
+    assert_eq!(children.len(), 2);
+    assert_eq!(children[1].id(), windows[1].id());
+
+    let split = children[0].as_split().unwrap();
+    assert_eq!(split.tiling_direction(), TilingDirection::Vertical);
+    assert_eq!(split.tiling_layout(), TilingLayout::Accordion);
+    assert_eq!(
+      child_ids(&split.clone().into()),
+      window_ids(&[&windows[0], &windows[2]])
+    );
+  }
+
+  #[test]
+  fn moving_window_back_keeps_accordion_direction() {
+    let (_monitor, workspace, windows) = mock_workspace(
+      3,
+      TilingDirection::Horizontal,
+      TilingLayout::Accordion,
+    );
+
+    // H-tiles[H-accordion[0 1] 2], then back into the accordion. The
+    // workspace is left with a single split child of the same direction,
+    // which it takes over.
+    move_window(&windows[2], &Direction::Right);
+    move_window(&windows[2], &Direction::Left);
+
+    assert_eq!(workspace.tiling_direction(), TilingDirection::Horizontal);
+    assert_eq!(workspace.tiling_layout(), TilingLayout::Accordion);
+    assert!(workspace.children().iter().all(|child| !child.is_split()));
+    assert_eq!(workspace.children().len(), 3);
+  }
 }

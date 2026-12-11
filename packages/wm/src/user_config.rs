@@ -3,7 +3,8 @@ use std::{collections::HashMap, env, fs, path::PathBuf};
 use anyhow::{Context, Result};
 use wm_common::{
   InvokeCommand, KeybindingConfig, MatchType, ParsedConfig,
-  WindowMatchConfig, WindowRuleConfig, WindowRuleEvent, WorkspaceConfig,
+  ScratchpadConfig, WindowMatchConfig, WindowRuleConfig, WindowRuleEvent,
+  WorkspaceConfig,
 };
 
 use crate::{
@@ -14,6 +15,21 @@ use crate::{
 /// Resource string for the sample config file.
 const SAMPLE_CONFIG: &str =
   include_str!("../../../resources/assets/sample-config.yaml");
+
+/// Lines of the sample config that only apply when Zebar is installed,
+/// paired with their replacements for when it isn't. The top gap leaves
+/// room for the Zebar bar.
+const ZEBAR_SAMPLE_LINES: [(&str, &str); 3] = [
+  (
+    "  startup_commands: ['shell-exec zebar']",
+    "  startup_commands: []",
+  ),
+  (
+    "  shutdown_commands: ['shell-exec taskkill /IM zebar.exe /F']",
+    "  shutdown_commands: []",
+  ),
+  ("    top: '60px'", "    top: '20px'"),
+];
 
 #[derive(Debug)]
 pub struct UserConfig {
@@ -86,11 +102,58 @@ impl UserConfig {
       format!("Unable to create directory {}.", &config_path.display())
     })?;
 
-    fs::write(config_path, SAMPLE_CONFIG).with_context(|| {
+    let sample_config = Self::sample_config(Self::is_zebar_installed());
+
+    fs::write(config_path, sample_config).with_context(|| {
       format!("Unable to write to {}.", config_path.display())
     })?;
 
     Ok(())
+  }
+
+  /// Gets the sample config, with Zebar's startup commands and top gap
+  /// only if Zebar is installed.
+  ///
+  /// Zebar is an opt-in install, so it shouldn't be launched (or have
+  /// space reserved for it) unless the user chose it.
+  fn sample_config(is_zebar_installed: bool) -> String {
+    if is_zebar_installed {
+      return SAMPLE_CONFIG.to_string();
+    }
+
+    ZEBAR_SAMPLE_LINES.iter().fold(
+      SAMPLE_CONFIG.to_string(),
+      |config, (zebar_line, replacement)| {
+        config.replacen(zebar_line, replacement, 1)
+      },
+    )
+  }
+
+  /// Whether Zebar is installed, either on `PATH` or in its default
+  /// install location.
+  fn is_zebar_installed() -> bool {
+    let exe_name = if cfg!(target_os = "windows") {
+      "zebar.exe"
+    } else {
+      "zebar"
+    };
+
+    let is_on_path = env::var_os("PATH").is_some_and(|paths| {
+      env::split_paths(&paths).any(|dir| dir.join(exe_name).is_file())
+    });
+
+    let default_path = if cfg!(target_os = "windows") {
+      env::var_os("ProgramFiles").map(|program_files| {
+        PathBuf::from(program_files)
+          .join("glzr.io")
+          .join("Zebar")
+          .join(exe_name)
+      })
+    } else {
+      Some(PathBuf::from("/Applications/Zebar.app"))
+    };
+
+    is_on_path || default_path.is_some_and(|path| path.exists())
   }
 
   pub fn reload(&mut self) -> anyhow::Result<()> {
@@ -224,11 +287,6 @@ impl UserConfig {
     window: &WindowContainer,
     event: &WindowRuleEvent,
   ) -> Vec<WindowRuleConfig> {
-    let window_title = window.native_properties().title;
-    #[cfg(target_os = "windows")]
-    let window_class = window.native_properties().class_name;
-    let window_process = window.native_properties().process_name;
-
     let pending_window_rules = self
       .window_rules_by_event
       .get(event)
@@ -236,52 +294,76 @@ impl UserConfig {
       .iter()
       .filter(|rule| {
         // Skip if window has already ran the rule.
-        if window.done_window_rules().contains(rule) {
-          return false;
-        }
-
-        // Check if the window matches the rule.
-        rule.match_window.iter().any(|match_config| {
-          let is_process_match = match_config
-            .window_process
-            .as_ref()
-            .is_none_or(|match_type| {
-              // TODO: Temp fix for matching Zebar on both platforms with
-              // the same process name. Consider using lowercase for every
-              // `equals` match type.
-              if window_process == "Zebar" {
-                match_type.is_match("Zebar")
-                  || match_type.is_match("zebar")
-              } else {
-                match_type.is_match(&window_process)
-              }
-            });
-
-          let is_class_match = {
-            #[cfg(target_os = "windows")]
-            {
-              match_config.window_class.as_ref().is_none_or(|match_type| {
-                match_type.is_match(&window_class)
-              })
-            }
-            #[cfg(not(target_os = "windows"))]
-            {
-              match_config.window_class.is_none()
-            }
-          };
-
-          let is_title_match = match_config
-            .window_title
-            .as_ref()
-            .is_none_or(|match_type| match_type.is_match(&window_title));
-
-          is_process_match && is_class_match && is_title_match
-        })
+        !window.done_window_rules().contains(rule)
+          && Self::window_matches(window, &rule.match_window)
       })
       .cloned()
       .collect::<Vec<_>>();
 
     pending_window_rules
+  }
+
+  /// Whether the window matches any of the given match configs (as used
+  /// by window rules and scratchpads).
+  ///
+  /// Returns `false` if `match_configs` is empty.
+  pub fn window_matches(
+    window: &WindowContainer,
+    match_configs: &[WindowMatchConfig],
+  ) -> bool {
+    let window_title = window.native_properties().title;
+    #[cfg(target_os = "windows")]
+    let window_class = window.native_properties().class_name;
+    let window_process = window.native_properties().process_name;
+
+    match_configs.iter().any(|match_config| {
+      let is_process_match = match_config
+        .window_process
+        .as_ref()
+        .is_none_or(|match_type| {
+          // TODO: Temp fix for matching Zebar on both platforms with
+          // the same process name. Consider using lowercase for every
+          // `equals` match type.
+          if window_process == "Zebar" {
+            match_type.is_match("Zebar") || match_type.is_match("zebar")
+          } else {
+            match_type.is_match(&window_process)
+          }
+        });
+
+      let is_class_match = {
+        #[cfg(target_os = "windows")]
+        {
+          match_config
+            .window_class
+            .as_ref()
+            .is_none_or(|match_type| match_type.is_match(&window_class))
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+          match_config.window_class.is_none()
+        }
+      };
+
+      let is_title_match = match_config
+        .window_title
+        .as_ref()
+        .is_none_or(|match_type| match_type.is_match(&window_title));
+
+      is_process_match && is_class_match && is_title_match
+    })
+  }
+
+  /// Gets the config of the scratchpad with the given name.
+  pub fn scratchpad_config(
+    &self,
+    name: &str,
+  ) -> Option<&ScratchpadConfig> {
+    self
+      .value
+      .scratchpads
+      .iter()
+      .find(|scratchpad| scratchpad.name == name)
   }
 
   pub fn inactive_workspace_configs(
@@ -376,5 +458,55 @@ impl UserConfig {
         true
       }
     })
+  }
+}
+
+#[cfg(test)]
+impl UserConfig {
+  /// Creates a config from the given YAML, for tests. Options it leaves
+  /// out have their defaults.
+  pub fn mock(yaml: &str) -> Self {
+    let value: ParsedConfig =
+      serde_yaml::from_str(yaml).expect("valid test config");
+    let window_rules_by_event = Self::window_rules_by_event(&value);
+
+    Self {
+      path: PathBuf::new(),
+      value,
+      value_str: yaml.to_string(),
+      window_rules_by_event,
+    }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use wm_common::ParsedConfig;
+
+  use super::{UserConfig, SAMPLE_CONFIG, ZEBAR_SAMPLE_LINES};
+
+  #[test]
+  fn sample_config_has_each_zebar_line_once() {
+    for (zebar_line, _) in ZEBAR_SAMPLE_LINES {
+      assert_eq!(
+        SAMPLE_CONFIG.matches(zebar_line).count(),
+        1,
+        "{zebar_line}"
+      );
+    }
+  }
+
+  #[test]
+  fn sample_config_without_zebar_is_valid() {
+    let config = UserConfig::sample_config(false);
+
+    assert!(config.contains("startup_commands: []"));
+    assert!(!config.contains("top: '60px'"));
+    assert!(serde_yaml::from_str::<ParsedConfig>(&config).is_ok());
+  }
+
+  #[test]
+  fn sample_config_with_zebar_is_unchanged() {
+    assert_eq!(UserConfig::sample_config(true), SAMPLE_CONFIG);
   }
 }

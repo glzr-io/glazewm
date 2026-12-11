@@ -3,8 +3,13 @@ use wm_common::{try_warn, WindowRuleEvent};
 use wm_platform::NativeWindow;
 
 use crate::{
-  commands::window::run_window_rules, traits::WindowGetters,
-  user_config::UserConfig, wm_state::WmState,
+  commands::{
+    scratchpad::{claim_launched_scratchpad, show_scratchpad},
+    window::run_window_rules,
+  },
+  traits::{CommonGetters, WindowGetters},
+  user_config::UserConfig,
+  wm_state::WmState,
 };
 
 pub fn handle_window_title_changed(
@@ -22,6 +27,12 @@ pub fn handle_window_title_changed(
     window.update_native_properties(|properties| {
       properties.title = title;
     });
+
+    // A launched scratchpad's window might only match once its title is
+    // set.
+    if claim_launched_scratchpad(&window, state, config) {
+      return show_scratchpad(window.id(), state, config);
+    }
 
     // Run window rules for title change events.
     run_window_rules(
