@@ -84,7 +84,7 @@ pub fn resize_window(
   };
 
   set_window_size(
-    window.clone(),
+    window,
     target_width.map(LengthValue::from_px),
     target_height.map(LengthValue::from_px),
     state,

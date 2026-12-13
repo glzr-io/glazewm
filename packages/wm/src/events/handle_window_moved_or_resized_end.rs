@@ -124,7 +124,7 @@ pub fn handle_window_moved_or_resized_end(
       // Update the window's size based on the new frame position. This
       // means we use the actual window dimensions as the source of truth.
       set_window_size(
-        window.clone().into(),
+        &window.clone().into(),
         Some(LengthValue::from_px(frame.width())),
         Some(LengthValue::from_px(frame.height())),
         state,

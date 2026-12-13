@@ -374,6 +374,7 @@ impl IpcServer {
         SubscribableEvent::UserConfigChanged
       }
       WmEvent::WindowManaged { .. } => SubscribableEvent::WindowManaged,
+      WmEvent::WindowResized { .. } => SubscribableEvent::WindowResized,
       WmEvent::WindowUnmanaged { .. } => {
         SubscribableEvent::WindowUnmanaged
       }

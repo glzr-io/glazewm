@@ -2,6 +2,7 @@ use anyhow::Context;
 use wm_common::{
   try_warn, ActiveDrag, ActiveDragOperation, DisplayState,
   FloatingStateConfig, FullscreenStateConfig, HideMethod, WindowState,
+  WmEvent,
 };
 #[cfg(target_os = "windows")]
 use wm_platform::NativeWindowWindowsExt;
@@ -359,6 +360,10 @@ pub fn handle_window_moved_or_resized(
 
 // TODO: Move to shared location. `handle_window_moved_or_resized_end.rs`
 // also uses this.
+/// Stores the new frame of a floating window that was moved or resized,
+/// and moves it to the workspace of the nearest monitor if needed.
+///
+/// Emits a `WmEvent::WindowResized` event if the window's size changed.
 pub fn update_floating_window_position(
   window: &NonTilingWindow,
   frame_position: Rect,
@@ -369,6 +374,10 @@ pub fn update_floating_window_position(
     "Updating floating window position: {}",
     window.as_window_container()?
   );
+
+  let placement = window.floating_placement();
+  let is_resized = frame_position.width() != placement.width()
+    || frame_position.height() != placement.height();
 
   // Update state with the new location of the floating window.
   window.set_floating_placement(frame_position);
@@ -395,6 +404,12 @@ pub fn update_floating_window_position(
       updated_workspace.child_count(),
       state,
     )?;
+  }
+
+  if is_resized {
+    state.emit_event(WmEvent::WindowResized {
+      resized_window: window.to_dto()?,
+    });
   }
 
   Ok(())
