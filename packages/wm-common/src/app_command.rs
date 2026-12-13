@@ -146,6 +146,7 @@ pub enum SubscribableEvent {
   TilingDirectionChanged,
   UserConfigChanged,
   WindowManaged,
+  WindowResized,
   WindowUnmanaged,
   WorkspaceActivated,
   WorkspaceDeactivated,

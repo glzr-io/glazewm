@@ -46,6 +46,14 @@ pub enum WmEvent {
   WindowManaged {
     managed_window: ContainerDto,
   },
+  /// A window's size has changed (e.g. via the `resize` or `size`
+  /// commands, or by dragging its edges).
+  ///
+  /// Resizing a tiling window also resizes its tiling siblings, which
+  /// don't get an event of their own.
+  WindowResized {
+    resized_window: ContainerDto,
+  },
   WindowUnmanaged {
     unmanaged_id: Uuid,
     unmanaged_handle: isize,
