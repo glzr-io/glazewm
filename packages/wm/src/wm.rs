@@ -18,7 +18,7 @@ use crate::{
   commands::{
     container::{
       focus_container_by_id, focus_in_direction, set_tiling_direction,
-      toggle_tiling_direction,
+      toggle_tiling_direction, toggle_vertical,
     },
     general::{
       cycle_focus, disable_binding_mode, enable_binding_mode,
@@ -114,7 +114,7 @@ impl WindowManager {
           handle_window_shown(window, state, config)
         }
         WindowEvent::Hidden { window, .. } => {
-          handle_window_hidden(&window, state, config)
+          handle_window_hidden(&window, state, config, &config.value.general.tiling_strategy)
         }
         WindowEvent::MovedOrResized {
           window,
@@ -138,7 +138,7 @@ impl WindowManager {
           handle_window_title_changed(&window, state, config)
         }
         WindowEvent::Destroyed { window_id, .. } => {
-          handle_window_destroyed(window_id, state)
+          handle_window_destroyed(window_id, state, &config.value.general.tiling_strategy)
         }
       },
     }?;
@@ -332,7 +332,7 @@ impl WindowManager {
       }
       InvokeCommand::Ignore => {
         match subject_container.as_window_container() {
-          Ok(window) => ignore_window(window, state),
+          Ok(window) => ignore_window(window, state, &config.value.general.tiling_strategy),
           _ => Ok(()),
         }
       }
@@ -465,8 +465,11 @@ impl WindowManager {
         new_config,
       } => {
         let workspace = if let Some(workspace_name) = workspace {
+          let monitor =
+            subject_container.monitor().context("No monitor.")?;
+
           state
-            .workspace_by_name(workspace_name)
+            .workspace_by_name_in_scope(workspace_name, &monitor, config)
             .context("Workspace doesn't exist.")?
         } else {
           subject_container.workspace().context("No workspace.")?
@@ -734,6 +737,9 @@ impl WindowManager {
       }
       InvokeCommand::ToggleTilingDirection => {
         toggle_tiling_direction(subject_container, state, config)
+      }
+      InvokeCommand::ToggleVertical => {
+        toggle_vertical(subject_container, state, config)
       }
       InvokeCommand::SetTilingDirection { tiling_direction } => {
         set_tiling_direction(

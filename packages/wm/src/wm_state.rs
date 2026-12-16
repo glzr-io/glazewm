@@ -4,7 +4,9 @@ use anyhow::Context;
 use tokio::sync::mpsc::{self};
 use tracing::warn;
 use uuid::Uuid;
-use wm_common::{BindingModeConfig, HideCorner, WindowState, WmEvent};
+use wm_common::{
+  BindingModeConfig, HideCorner, TilingStrategy, WindowState, WmEvent,
+};
 use wm_platform::{
   Direction, Dispatcher, Display, NativeWindow, Point, Rect,
 };
@@ -27,6 +29,33 @@ use crate::{
   user_config::UserConfig,
 };
 
+/// Reference to a previously focused workspace.
+#[derive(Clone, Debug)]
+pub struct RecentWorkspace {
+  /// Name of the workspace.
+  pub name: String,
+
+  /// ID of the monitor that the workspace was on. Used to resolve the
+  /// workspace when `general.per_monitor_workspaces` is enabled.
+  pub monitor_id: Uuid,
+}
+
+/// Result of resolving a `WorkspaceTarget`.
+#[derive(Default)]
+pub struct WorkspaceTargetMatch {
+  /// Name of the target workspace.
+  pub name: Option<String>,
+
+  /// The target workspace if it's currently active.
+  pub workspace: Option<Workspace>,
+
+  /// Monitor to activate the target workspace on if it's inactive.
+  ///
+  /// If `None`, `activate_workspace` falls back to the bound monitor or
+  /// the focused monitor.
+  pub activation_monitor: Option<Monitor>,
+}
+
 pub struct WmState {
   /// Root node of the container tree. Monitors are the children of the
   /// root node, followed by workspaces, then split containers/windows.
@@ -36,11 +65,11 @@ pub struct WmState {
 
   pub pending_sync: PendingSync,
 
-  /// Name of the most recently focused workspace.
+  /// The most recently focused workspace.
   ///
   /// Used for the `general.toggle_workspace_on_refocus` option on
   /// workspace focus.
-  pub recent_workspace_name: Option<String>,
+  pub recent_workspace: Option<RecentWorkspace>,
 
   /// The previously focused window that had focus effects applied.
   ///
@@ -88,7 +117,7 @@ impl WmState {
       dispatcher,
       pending_sync: PendingSync::default(),
       prev_effects_window: None,
-      recent_workspace_name: None,
+      recent_workspace: None,
       unmanaged_or_minimized_timestamp: None,
       binding_modes: Vec::new(),
       ignored_windows: Vec::new(),
@@ -179,9 +208,23 @@ impl WmState {
   }
 
   /// Gets workspaces sorted by their position in the user config.
+  ///
+  /// When `general.per_monitor_workspaces` is enabled, workspaces are
+  /// grouped by monitor first, since names repeat across monitors.
   pub fn sorted_workspaces(&self, config: &UserConfig) -> Vec<Workspace> {
     let mut workspaces = self.workspaces();
-    config.sort_workspaces(&mut workspaces);
+
+    if config.per_monitor_workspaces() {
+      workspaces.sort_by_key(|workspace| {
+        (
+          workspace.monitor().map(|monitor| monitor.index()),
+          config.workspace_config_index(&workspace.config().name),
+        )
+      });
+    } else {
+      config.sort_workspaces(&mut workspaces);
+    }
+
     workspaces
   }
 
@@ -338,6 +381,11 @@ impl WmState {
       .find(|window| &*window.native() == native_window)
   }
 
+  /// Gets the first workspace with the given name across all monitors.
+  ///
+  /// When `general.per_monitor_workspaces` is enabled, multiple
+  /// workspaces can share a name, so prefer
+  /// `workspace_by_name_in_scope` instead.
   pub fn workspace_by_name(
     &self,
     workspace_name: &str,
@@ -348,40 +396,118 @@ impl WmState {
       .find(|workspace| workspace.config().name == workspace_name)
   }
 
+  /// Gets a workspace by name, scoped to the given monitor when
+  /// `general.per_monitor_workspaces` is enabled. Otherwise, searches
+  /// across all monitors.
+  pub fn workspace_by_name_in_scope(
+    &self,
+    workspace_name: &str,
+    monitor: &Monitor,
+    config: &UserConfig,
+  ) -> Option<Workspace> {
+    if config.per_monitor_workspaces() {
+      monitor
+        .workspaces()
+        .into_iter()
+        .find(|workspace| workspace.config().name == workspace_name)
+    } else {
+      self.workspace_by_name(workspace_name)
+    }
+  }
+
+  /// Creates a `WorkspaceTargetMatch` for a workspace name that is
+  /// resolved relative to the given monitor.
+  fn workspace_match_by_name(
+    &self,
+    name: String,
+    monitor: &Monitor,
+    config: &UserConfig,
+  ) -> WorkspaceTargetMatch {
+    WorkspaceTargetMatch {
+      workspace: self.workspace_by_name_in_scope(&name, monitor, config),
+      name: Some(name),
+      activation_monitor: config
+        .per_monitor_workspaces()
+        .then(|| monitor.clone()),
+    }
+  }
+
+  /// Creates a `WorkspaceTargetMatch` for an already active workspace.
+  fn workspace_match(
+    workspace: Option<&Workspace>,
+  ) -> WorkspaceTargetMatch {
+    WorkspaceTargetMatch {
+      name: workspace.map(|workspace| workspace.config().name),
+      workspace: workspace.cloned(),
+      activation_monitor: None,
+    }
+  }
+
+  /// Creates a `WorkspaceTargetMatch` for the most recently focused
+  /// workspace.
+  ///
+  /// Falls back to `origin_monitor` if the monitor that the recent
+  /// workspace was on has since been removed.
+  fn recent_workspace_match(
+    &self,
+    origin_monitor: &Monitor,
+    config: &UserConfig,
+  ) -> WorkspaceTargetMatch {
+    let Some(recent) = &self.recent_workspace else {
+      return WorkspaceTargetMatch::default();
+    };
+
+    let monitor = self
+      .monitors()
+      .into_iter()
+      .find(|monitor| monitor.id() == recent.monitor_id)
+      .unwrap_or_else(|| origin_monitor.clone());
+
+    self.workspace_match_by_name(recent.name.clone(), &monitor, config)
+  }
+
   /// Gets a workspace and its name by the given target.
   ///
-  /// Returns a tuple of the workspace name and the `Workspace` instance
-  /// if active.
+  /// When `general.per_monitor_workspaces` is enabled, name-based targets
+  /// are resolved on the monitor of `origin_workspace`.
   #[allow(clippy::too_many_lines)]
   pub fn workspace_by_target(
     &self,
     origin_workspace: &Workspace,
     target: WorkspaceTarget,
     config: &UserConfig,
-  ) -> anyhow::Result<(Option<String>, Option<Workspace>)> {
-    let (name, workspace) = match target {
+  ) -> anyhow::Result<WorkspaceTargetMatch> {
+    let origin_monitor = origin_workspace
+      .monitor()
+      .context("Workspace has no parent monitor.")?;
+
+    // Toggle to the recent workspace if the target is already focused.
+    let refocus_match = || {
+      if config.value.general.toggle_workspace_on_refocus {
+        self.recent_workspace_match(&origin_monitor, config)
+      } else {
+        WorkspaceTargetMatch::default()
+      }
+    };
+
+    let target_match = match target {
       WorkspaceTarget::Name(name) => {
-        #[allow(clippy::match_bool)]
-        match origin_workspace.config().name == name {
-          false => (Some(name.clone()), self.workspace_by_name(&name)),
-          // Toggle the workspace if it's already focused.
-          true if config.value.general.toggle_workspace_on_refocus => (
-            self.recent_workspace_name.clone(),
-            self
-              .recent_workspace_name
-              .as_ref()
-              .and_then(|name| self.workspace_by_name(name)),
-          ),
-          true => (None, None),
+        if origin_workspace.config().name == name {
+          refocus_match()
+        } else {
+          self.workspace_match_by_name(name, &origin_monitor, config)
         }
       }
-      WorkspaceTarget::Recent => (
-        self.recent_workspace_name.clone(),
-        self
-          .recent_workspace_name
-          .as_ref()
-          .and_then(|name| self.workspace_by_name(name)),
-      ),
+      WorkspaceTarget::Workspace(workspace) => {
+        if workspace.id() == origin_workspace.id() {
+          refocus_match()
+        } else {
+          Self::workspace_match(Some(&workspace))
+        }
+      }
+      WorkspaceTarget::Recent => {
+        self.recent_workspace_match(&origin_monitor, config)
+      }
       WorkspaceTarget::NextActive => {
         let active_workspaces = self.sorted_workspaces(config);
         let origin_index = active_workspaces
@@ -389,13 +515,10 @@ impl WmState {
           .position(|workspace| workspace.id() == origin_workspace.id())
           .context("Failed to get index of given workspace.")?;
 
-        let next_active_workspace = active_workspaces
-          .get(origin_index + 1)
-          .or_else(|| active_workspaces.first());
-
-        (
-          next_active_workspace.map(|workspace| workspace.config().name),
-          next_active_workspace.cloned(),
+        Self::workspace_match(
+          active_workspaces
+            .get(origin_index + 1)
+            .or_else(|| active_workspaces.first()),
         )
       }
       WorkspaceTarget::PreviousActive => {
@@ -405,23 +528,16 @@ impl WmState {
           .position(|workspace| workspace.id() == origin_workspace.id())
           .context("Failed to get index of given workspace.")?;
 
-        let prev_active_workspace = active_workspaces.get(
-          origin_index
-            .checked_sub(1)
-            .unwrap_or(active_workspaces.len() - 1),
-        );
-
-        (
-          prev_active_workspace.map(|workspace| workspace.config().name),
-          prev_active_workspace.cloned(),
+        Self::workspace_match(
+          active_workspaces.get(
+            origin_index
+              .checked_sub(1)
+              .unwrap_or(active_workspaces.len() - 1),
+          ),
         )
       }
       WorkspaceTarget::NextActiveInMonitor => {
-        let monitor = origin_workspace
-          .monitor()
-          .context("No monitor in workspace")?;
-
-        let mut workspace_in_monitor = monitor.workspaces();
+        let mut workspace_in_monitor = origin_monitor.workspaces();
         config.sort_workspaces(&mut workspace_in_monitor);
 
         let origin_index = workspace_in_monitor
@@ -429,22 +545,14 @@ impl WmState {
           .position(|workspace| workspace.id() == origin_workspace.id())
           .context("Failed to get index of give workspace")?;
 
-        let next_active_workspace_in_monitor = workspace_in_monitor
-          .get(origin_index + 1)
-          .or_else(|| workspace_in_monitor.first());
-
-        (
-          next_active_workspace_in_monitor
-            .map(|workspace| workspace.config().name),
-          next_active_workspace_in_monitor.cloned(),
+        Self::workspace_match(
+          workspace_in_monitor
+            .get(origin_index + 1)
+            .or_else(|| workspace_in_monitor.first()),
         )
       }
       WorkspaceTarget::PreviousActiveInMonitor => {
-        let monitor = origin_workspace
-          .monitor()
-          .context("No monitor in workspace")?;
-
-        let mut workspace_in_monitor = monitor.workspaces();
+        let mut workspace_in_monitor = origin_monitor.workspaces();
         config.sort_workspaces(&mut workspace_in_monitor);
 
         let origin_index = workspace_in_monitor
@@ -452,79 +560,63 @@ impl WmState {
           .position(|workspace| workspace.id() == origin_workspace.id())
           .context("Failed to get index of give workspace")?;
 
-        let prev_active_workspace_in_monitor = workspace_in_monitor.get(
-          origin_index
-            .checked_sub(1)
-            .unwrap_or(workspace_in_monitor.len() - 1),
-        );
-
-        (
-          prev_active_workspace_in_monitor
-            .map(|workspace| workspace.config().name),
-          prev_active_workspace_in_monitor.cloned(),
+        Self::workspace_match(
+          workspace_in_monitor.get(
+            origin_index
+              .checked_sub(1)
+              .unwrap_or(workspace_in_monitor.len() - 1),
+          ),
         )
       }
       WorkspaceTarget::Next => {
         let workspaces = &config.value.workspaces;
-        let origin_name = origin_workspace.config().name.clone();
+        let origin_name = origin_workspace.config().name;
         let origin_index = workspaces
           .iter()
           .position(|workspace| workspace.name == origin_name)
           .context("Failed to get index of given workspace.")?;
 
-        let next_workspace_config = workspaces
+        match workspaces
           .get(origin_index + 1)
-          .or_else(|| workspaces.first());
-
-        let next_workspace_name =
-          next_workspace_config.map(|config| config.name.clone());
-
-        let next_workspace = next_workspace_name
-          .as_ref()
-          .and_then(|name| self.workspace_by_name(name));
-
-        (next_workspace_name, next_workspace)
+          .or_else(|| workspaces.first())
+        {
+          Some(next_config) => self.workspace_match_by_name(
+            next_config.name.clone(),
+            &origin_monitor,
+            config,
+          ),
+          None => WorkspaceTargetMatch::default(),
+        }
       }
       WorkspaceTarget::Previous => {
         let workspaces = &config.value.workspaces;
-        let origin_name = origin_workspace.config().name.clone();
+        let origin_name = origin_workspace.config().name;
         let origin_index = workspaces
           .iter()
           .position(|workspace| workspace.name == origin_name)
           .context("Failed to get index of given workspace.")?;
 
-        let previous_workspace_config = workspaces.get(
-          origin_index.checked_sub(1).unwrap_or(workspaces.len() - 1),
-        );
-
-        let previous_workspace_name =
-          previous_workspace_config.map(|config| config.name.clone());
-
-        let previous_workspace = previous_workspace_name
-          .as_ref()
-          .and_then(|name| self.workspace_by_name(name));
-
-        (previous_workspace_name, previous_workspace)
+        match workspaces
+          .get(origin_index.checked_sub(1).unwrap_or(workspaces.len() - 1))
+        {
+          Some(previous_config) => self.workspace_match_by_name(
+            previous_config.name.clone(),
+            &origin_monitor,
+            config,
+          ),
+          None => WorkspaceTargetMatch::default(),
+        }
       }
-
       WorkspaceTarget::Direction(direction) => {
-        let origin_monitor =
-          origin_workspace.monitor().context("No focused monitor.")?;
-
         let target_workspace = self
           .monitor_in_direction(&origin_monitor, &direction)?
           .and_then(|monitor| monitor.displayed_workspace());
 
-        (
-          target_workspace
-            .as_ref()
-            .map(|workspace| workspace.config().name),
-          target_workspace,
-        )
+        Self::workspace_match(target_workspace.as_ref())
       }
     };
 
-    Ok((name, workspace))
+    Ok(target_match)
   }
 
   /// Gets windows that should be redrawn.
@@ -671,7 +763,7 @@ impl WmState {
 
     for window in invalid_windows {
       tracing::info!("Removing invalid window: {}", window);
-      unmanage_window(window, self)?;
+      unmanage_window(window, self, &TilingStrategy::Equal)?;
     }
 
     // Prune ignored windows that are no longer valid.
@@ -708,5 +800,69 @@ impl Drop for WmState {
           .set_transparency(&OpacityValue::from_alpha(u8::MAX));
       }
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use crate::{
+    models::{Monitor, Workspace, WorkspaceTarget},
+    traits::CommonGetters,
+    user_config::UserConfig,
+    wm_state::WmState,
+  };
+
+  /// Two monitors, where both have a workspace named "2".
+  fn setup() -> (WmState, Workspace, Workspace) {
+    let left_1 = Workspace::mock().name("1".into()).call();
+    let right_2 = Workspace::mock().name("2".into()).call();
+    let left_2 = Workspace::mock().name("2".into()).call();
+
+    let left = Monitor::mock()
+      .workspaces(vec![left_1.clone(), left_2.clone()])
+      .call();
+    let right = Monitor::mock().workspaces(vec![right_2.clone()]).call();
+    let state = WmState::mock().monitors(vec![right, left]).call();
+
+    (state, left_1, left_2)
+  }
+
+  #[test]
+  fn name_target_resolves_on_origin_monitor_when_per_monitor() {
+    let (state, left_1, left_2) = setup();
+    let config =
+      UserConfig::mock_with().per_monitor_workspaces(true).call();
+
+    let target_match = state
+      .workspace_by_target(
+        &left_1,
+        WorkspaceTarget::Name("2".into()),
+        &config,
+      )
+      .unwrap();
+
+    assert_eq!(target_match.workspace.map(|w| w.id()), Some(left_2.id()));
+    assert_eq!(
+      target_match.activation_monitor.map(|m| m.id()),
+      left_1.monitor().map(|m| m.id())
+    );
+  }
+
+  #[test]
+  fn name_target_resolves_globally_by_default() {
+    let (state, left_1, left_2) = setup();
+    let config = UserConfig::mock_with().call();
+
+    let target_match = state
+      .workspace_by_target(
+        &left_1,
+        WorkspaceTarget::Name("2".into()),
+        &config,
+      )
+      .unwrap();
+
+    // The right monitor is first in the tree, so its "2" is found first.
+    assert_ne!(target_match.workspace.map(|w| w.id()), Some(left_2.id()));
+    assert!(target_match.activation_monitor.is_none());
   }
 }

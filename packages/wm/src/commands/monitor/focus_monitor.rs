@@ -17,10 +17,9 @@ pub fn focus_monitor(
     format!("Monitor at index {monitor_index} was not found.")
   })?;
 
-  let workspace_name = target_monitor
+  let workspace = target_monitor
     .displayed_workspace()
-    .map(|workspace| workspace.config().name)
-    .context("Failed to get target workspace name.")?;
+    .context("Failed to get target workspace.")?;
 
-  focus_workspace(WorkspaceTarget::Name(workspace_name), state, config)
+  focus_workspace(WorkspaceTarget::Workspace(workspace), state, config)
 }
