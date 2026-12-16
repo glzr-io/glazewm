@@ -300,11 +300,25 @@ impl UserConfig {
       .collect()
   }
 
+  /// Whether each monitor has its own independent set of workspaces.
+  pub fn per_monitor_workspaces(&self) -> bool {
+    self.value.general.per_monitor_workspaces
+  }
+
+  /// Gets the first inactive workspace config that is bound to the given
+  /// monitor.
+  ///
+  /// Always returns `None` when `per_monitor_workspaces` is enabled,
+  /// since `bind_to_monitor` is ignored in that mode.
   pub fn workspace_config_for_monitor(
     &self,
     monitor: &Monitor,
     active_workspaces: &[Workspace],
   ) -> Option<&WorkspaceConfig> {
+    if self.per_monitor_workspaces() {
+      return None;
+    }
+
     let inactive_configs =
       self.inactive_workspace_configs(active_workspaces);
 
@@ -320,12 +334,19 @@ impl UserConfig {
 
   /// Gets the first inactive workspace config, prioritizing configs that
   /// don't have a monitor binding.
+  ///
+  /// When `per_monitor_workspaces` is enabled, monitor bindings are
+  /// ignored and the first inactive config is returned.
   pub fn next_inactive_workspace_config(
     &self,
     active_workspaces: &[Workspace],
   ) -> Option<&WorkspaceConfig> {
     let inactive_configs =
       self.inactive_workspace_configs(active_workspaces);
+
+    if self.per_monitor_workspaces() {
+      return inactive_configs.first().copied();
+    }
 
     inactive_configs
       .iter()
@@ -376,5 +397,21 @@ impl UserConfig {
         true
       }
     })
+  }
+}
+
+#[cfg(test)]
+impl UserConfig {
+  /// Creates a `UserConfig` from an already parsed config value without
+  /// reading from disk.
+  pub fn mock(value: ParsedConfig) -> Self {
+    let window_rules_by_event = Self::window_rules_by_event(&value);
+
+    Self {
+      path: PathBuf::new(),
+      value,
+      value_str: String::new(),
+      window_rules_by_event,
+    }
   }
 }

@@ -98,27 +98,46 @@ pub fn reload_config(
 }
 
 /// Update configs of active workspaces.
+///
+/// Workspaces whose name was removed from the config are reassigned to
+/// the first suitable workspace config. When
+/// `general.per_monitor_workspaces` is disabled, this also applies to
+/// workspaces whose name is already taken by another workspace (e.g.
+/// after switching from per-monitor workspaces), since names then need
+/// to be globally unique.
 fn update_workspace_configs(
   state: &mut WmState,
   config: &UserConfig,
 ) -> anyhow::Result<()> {
   let workspaces = state.workspaces();
+  let mut claimed_names = Vec::new();
 
   for workspace in &workspaces {
     let monitor = workspace.monitor().context("No monitor.")?;
+    let current_name = workspace.config().name;
+
+    // Workspaces that a workspace config is unavailable to.
+    let scope = if config.per_monitor_workspaces() {
+      monitor.workspaces()
+    } else {
+      workspaces.clone()
+    };
+
+    let is_duplicate = !config.per_monitor_workspaces()
+      && claimed_names.contains(&current_name);
 
     let workspace_config = config
       .value
       .workspaces
       .iter()
-      .find(|config| config.name == workspace.config().name)
+      .find(|config| !is_duplicate && config.name == current_name)
       .or_else(|| {
         // When the workspace config is not found, the current name of the
-        // workspace has been removed. So, we reassign the first suitable
-        // workspace config to the workspace.
+        // workspace has been removed (or is taken). So, we reassign the
+        // first suitable workspace config to the workspace.
         config
-          .workspace_config_for_monitor(&monitor, &workspaces)
-          .or_else(|| config.next_inactive_workspace_config(&workspaces))
+          .workspace_config_for_monitor(&monitor, &scope)
+          .or_else(|| config.next_inactive_workspace_config(&scope))
       });
 
     match workspace_config {
@@ -139,6 +158,8 @@ fn update_workspace_configs(
         }
       }
     }
+
+    claimed_names.push(workspace.config().name);
   }
 
   Ok(())
@@ -199,4 +220,33 @@ fn update_window_effects(
   state.pending_sync.queue_all_effects_update();
 
   Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::update_workspace_configs;
+  use crate::{
+    models::{Monitor, Workspace},
+    user_config::UserConfig,
+    wm_state::WmState,
+  };
+
+  #[test]
+  fn renames_duplicate_names_when_per_monitor_is_disabled() {
+    let left_1 = Workspace::mock().name("1".into()).call();
+    let right_1 = Workspace::mock().name("1".into()).call();
+    let left = Monitor::mock().workspaces(vec![left_1.clone()]).call();
+    let right = Monitor::mock().workspaces(vec![right_1.clone()]).call();
+    let mut state = WmState::mock().monitors(vec![left, right]).call();
+
+    let per_monitor =
+      UserConfig::mock_with().per_monitor_workspaces(true).call();
+    update_workspace_configs(&mut state, &per_monitor).unwrap();
+    assert_eq!(right_1.config().name, "1");
+
+    let global = UserConfig::mock_with().call();
+    update_workspace_configs(&mut state, &global).unwrap();
+    assert_eq!(left_1.config().name, "1");
+    assert_eq!(right_1.config().name, "2");
+  }
 }

@@ -465,8 +465,11 @@ impl WindowManager {
         new_config,
       } => {
         let workspace = if let Some(workspace_name) = workspace {
+          let monitor =
+            subject_container.monitor().context("No monitor.")?;
+
           state
-            .workspace_by_name(workspace_name)
+            .workspace_by_name_in_scope(workspace_name, &monitor, config)
             .context("Workspace doesn't exist.")?
         } else {
           subject_container.workspace().context("No workspace.")?

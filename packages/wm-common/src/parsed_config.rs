@@ -111,6 +111,13 @@ pub struct GeneralConfig {
   /// split horizontally if the space is wider than tall, and vertically
   /// if it is taller than wide.
   pub auto_tiling_direction: bool,
+
+  /// Whether each monitor gets its own independent set of workspaces.
+  /// When enabled, every workspace in the config can be active on each
+  /// monitor simultaneously, workspace names in commands (e.g. `focus
+  /// --workspace 1`) refer to the workspace on the monitor of the
+  /// subject container, and `bind_to_monitor` is ignored.
+  pub per_monitor_workspaces: bool,
 }
 
 impl Default for GeneralConfig {
@@ -136,6 +143,7 @@ impl Default for GeneralConfig {
       window_icons_enabled: false,
       tiling_strategy: TilingStrategy::default(),
       auto_tiling_direction: true,
+      per_monitor_workspaces: false,
     }
   }
 }
