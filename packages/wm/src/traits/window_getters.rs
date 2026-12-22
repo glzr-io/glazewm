@@ -137,6 +137,14 @@ pub trait WindowGetters: CommonGetters {
     has_pending_dpi_adjustment: bool,
   );
 
+  // LINT: `has_marked_fullscreen` is only used on Windows.
+  #[allow(unused)]
+  fn has_marked_fullscreen(&self) -> bool;
+
+  // LINT: `set_has_marked_fullscreen` is only used on Windows.
+  #[allow(unused)]
+  fn set_has_marked_fullscreen(&self, has_marked_fullscreen: bool);
+
   fn floating_placement(&self) -> Rect;
 
   fn set_floating_placement(&self, floating_placement: Rect);
@@ -172,7 +180,8 @@ pub trait WindowGetters: CommonGetters {
 ///
 /// Expects that the struct has a wrapping `RefCell` containing a struct
 /// with a `state`, `prev_state`, `native`, `has_pending_dpi_adjustment`,
-/// `border_delta`, `display_state`, and a `done_window_rules` field.
+/// `has_marked_fullscreen`, `border_delta`, `display_state`, and a
+/// `done_window_rules` field.
 #[macro_export]
 macro_rules! impl_window_getters {
   ($struct_name:ident) => {
@@ -225,6 +234,18 @@ macro_rules! impl_window_getters {
       ) {
         self.0.borrow_mut().has_pending_dpi_adjustment =
           has_pending_dpi_adjustment;
+      }
+
+      // LINT: `has_marked_fullscreen` is only used on Windows.
+      #[allow(unused)]
+      fn has_marked_fullscreen(&self) -> bool {
+        self.0.borrow().has_marked_fullscreen
+      }
+
+      // LINT: `set_has_marked_fullscreen` is only used on Windows.
+      #[allow(unused)]
+      fn set_has_marked_fullscreen(&self, has_marked_fullscreen: bool) {
+        self.0.borrow_mut().has_marked_fullscreen = has_marked_fullscreen;
       }
 
       fn floating_placement(&self) -> Rect {

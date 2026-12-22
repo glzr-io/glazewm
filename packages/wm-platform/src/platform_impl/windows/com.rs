@@ -26,6 +26,7 @@ thread_local! {
 }
 
 pub(crate) struct ComInit {
+  com_initialized: bool,
   service_provider: Option<IServiceProvider>,
   application_view_collection: Option<IApplicationViewCollection>,
   taskbar_list: Option<ITaskbarList2>,
@@ -35,14 +36,12 @@ impl ComInit {
   /// Initializes COM on the current thread with apartment threading model.
   /// `COINIT_APARTMENTTHREADED` is required for shell COM objects.
   ///
-  /// # Panics
-  ///
-  /// Panics if COM initialization fails. This is typically only possible
-  /// if COM is already initialized with an incompatible threading model.
+  /// If COM is already initialized on the thread, reuses the existing
+  /// apartment without panicking.
   #[must_use]
   pub(crate) fn new() -> Self {
-    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
-      .expect("Unable to initialize COM.");
+    let com_initialized =
+      unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
 
     let service_provider = unsafe {
       CoCreateInstance(&CLSID_IMMERSIVE_SHELL, None, CLSCTX_ALL)
@@ -55,10 +54,10 @@ impl ComInit {
       },
     );
 
-    let taskbar_list =
-      unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_SERVER) }.ok();
+    let taskbar_list = create_taskbar_list();
 
     Self {
+      com_initialized,
       service_provider,
       application_view_collection,
       taskbar_list,
@@ -106,8 +105,7 @@ impl ComInit {
       });
 
     // Re-create the taskbar list.
-    self.taskbar_list =
-      unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_SERVER) }.ok();
+    self.taskbar_list = create_taskbar_list();
   }
 
   /// Executes a COM operation, refreshing interfaces on failure and
@@ -132,6 +130,18 @@ impl Default for ComInit {
   }
 }
 
+/// Creates and initializes an `ITaskbarList2` COM instance.
+///
+/// `HrInit` must be called before using `MarkFullscreenWindow`, `AddTab`,
+/// or `DeleteTab`.
+fn create_taskbar_list() -> Option<ITaskbarList2> {
+  let taskbar_list: ITaskbarList2 =
+    unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_SERVER) }.ok()?;
+
+  unsafe { taskbar_list.HrInit() }.ok()?;
+  Some(taskbar_list)
+}
+
 impl Drop for ComInit {
   fn drop(&mut self) {
     // Explicitly drop COM interfaces first.
@@ -139,7 +149,9 @@ impl Drop for ComInit {
     drop(self.application_view_collection.take());
     drop(self.service_provider.take());
 
-    unsafe { CoUninitialize() };
+    if self.com_initialized {
+      unsafe { CoUninitialize() };
+    }
   }
 }
 
