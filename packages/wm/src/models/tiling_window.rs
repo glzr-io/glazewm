@@ -43,6 +43,7 @@ struct TilingWindowInner {
   display_state: DisplayState,
   border_delta: RectDelta,
   has_pending_dpi_adjustment: bool,
+  has_marked_fullscreen: bool,
   floating_placement: Rect,
   has_custom_floating_placement: bool,
   gaps_config: GapsConfig,
@@ -77,6 +78,7 @@ impl TilingWindow {
       display_state: DisplayState::Shown,
       border_delta,
       has_pending_dpi_adjustment: false,
+      has_marked_fullscreen: false,
       floating_placement,
       has_custom_floating_placement,
       gaps_config,
@@ -92,7 +94,7 @@ impl TilingWindow {
     state: WindowState,
     insertion_target: Option<InsertionTarget>,
   ) -> NonTilingWindow {
-    NonTilingWindow::new(
+    let non_tiling = NonTilingWindow::new(
       Some(self.id()),
       self.native().clone(),
       self.native_properties().clone(),
@@ -104,7 +106,9 @@ impl TilingWindow {
       self.has_custom_floating_placement(),
       self.done_window_rules(),
       self.active_drag(),
-    )
+    );
+    non_tiling.set_has_marked_fullscreen(self.has_marked_fullscreen());
+    non_tiling
   }
 
   pub fn to_dto(&self) -> anyhow::Result<ContainerDto> {

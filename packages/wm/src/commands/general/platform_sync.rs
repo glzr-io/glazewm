@@ -291,32 +291,11 @@ fn redraw_containers(
       tracing::warn!("Failed to set window position: {}", err);
     }
 
-    // Whether the window is either transitioning to or from fullscreen.
-    // TODO: This check can be improved since `prev_state` can be
-    // fullscreen without it needing to be marked as not fullscreen.
-    #[cfg(target_os = "windows")]
-    {
-      let is_transitioning_fullscreen =
-        match (window.prev_state(), window.state()) {
-          (Some(_), WindowState::Fullscreen(s)) if !s.maximized => true,
-          (Some(WindowState::Fullscreen(_)), _) => true,
-          _ => false,
-        };
-
-      if is_transitioning_fullscreen {
-        if let Err(err) = window.native().mark_fullscreen(matches!(
-          window.state(),
-          WindowState::Fullscreen(_)
-        )) {
-          tracing::warn!("Failed to mark window as fullscreen: {}", err);
-        }
-      }
-    }
-
     // Skip setting taskbar visibility if the window is hidden (has no
     // effect). Since cloaked windows are normally always visible in the
     // taskbar, we only need to set visibility if `show_all_in_taskbar` is
-    // `false`.
+    // `false`. Run this before `mark_fullscreen` because `AddTab` resets
+    // the shell's fullscreen state if called after `MarkFullscreenWindow`.
     #[cfg(target_os = "windows")]
     if config.value.general.hide_method == HideMethod::Cloak
       && !config.value.general.show_all_in_taskbar
@@ -328,6 +307,26 @@ fn redraw_containers(
       if let Err(err) = window.native().set_taskbar_visibility(is_visible)
       {
         tracing::warn!("Failed to set taskbar visibility: {}", err);
+      }
+    }
+
+    // Mark visible non-maximized fullscreen windows with the shell so the
+    // Windows taskbar stays behind them, and clear the mark when leaving
+    // fullscreen.
+    #[cfg(target_os = "windows")]
+    if let Some(mark_fullscreen) = fullscreen_mark_action(
+      &window.state(),
+      &window.display_state(),
+      window.has_marked_fullscreen(),
+    ) {
+      if let Err(err) = window.native().mark_fullscreen(mark_fullscreen) {
+        tracing::warn!("Failed to mark window as fullscreen: {}", err);
+      } else if mark_fullscreen {
+        window.set_has_marked_fullscreen(true);
+      }
+
+      if !mark_fullscreen {
+        window.set_has_marked_fullscreen(false);
       }
     }
   }
@@ -604,6 +603,29 @@ fn apply_corner_effect(
 }
 
 #[cfg(target_os = "windows")]
+fn fullscreen_mark_action(
+  window_state: &WindowState,
+  display_state: &DisplayState,
+  has_marked_fullscreen: bool,
+) -> Option<bool> {
+  let is_non_maximized_fs = matches!(
+    window_state,
+    WindowState::Fullscreen(s) if !s.maximized
+  );
+  let is_visible =
+    matches!(display_state, DisplayState::Showing | DisplayState::Shown);
+
+  if is_non_maximized_fs && is_visible {
+    (!has_marked_fullscreen || *display_state == DisplayState::Showing)
+      .then_some(true)
+  } else if !is_non_maximized_fs && has_marked_fullscreen {
+    Some(false)
+  } else {
+    None
+  }
+}
+
+#[cfg(target_os = "windows")]
 fn apply_transparency_effect(
   window: &WindowContainer,
   effect_config: &WindowEffectConfig,
@@ -616,4 +638,93 @@ fn apply_transparency_effect(
   };
 
   _ = window.native().set_transparency(transparency);
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+  use wm_common::{
+    DisplayState, FloatingStateConfig, FullscreenStateConfig, GapsConfig,
+    WindowState,
+  };
+
+  use super::fullscreen_mark_action;
+  use crate::{models::TilingWindow, traits::WindowGetters};
+
+  #[test]
+  fn marks_direct_fullscreen_launch_and_workspace_return() {
+    let fs = WindowState::Fullscreen(FullscreenStateConfig {
+      maximized: false,
+      ..FullscreenStateConfig::default()
+    });
+
+    // Direct launch into borderless fullscreen (unmarked, shown).
+    assert_eq!(
+      fullscreen_mark_action(&fs, &DisplayState::Shown, false),
+      Some(true)
+    );
+    // Already marked and still shown -> no redundant COM call.
+    assert_eq!(
+      fullscreen_mark_action(&fs, &DisplayState::Shown, true),
+      None
+    );
+    // Returning to a workspace with a marked fullscreen window re-marks
+    // after `AddTab`.
+    assert_eq!(
+      fullscreen_mark_action(&fs, &DisplayState::Showing, true),
+      Some(true)
+    );
+    // Leaving a workspace does not mark or unmark.
+    assert_eq!(
+      fullscreen_mark_action(&fs, &DisplayState::Hiding, true),
+      None
+    );
+    assert_eq!(
+      fullscreen_mark_action(&fs, &DisplayState::Hidden, true),
+      None
+    );
+  }
+
+  #[test]
+  fn unmarks_only_when_leaving_marked_non_maximized_fullscreen() {
+    let fs_max = WindowState::Fullscreen(FullscreenStateConfig {
+      maximized: true,
+      ..FullscreenStateConfig::default()
+    });
+    let floating = WindowState::Floating(FloatingStateConfig::default());
+
+    assert_eq!(
+      fullscreen_mark_action(&fs_max, &DisplayState::Shown, false),
+      None
+    );
+    assert_eq!(
+      fullscreen_mark_action(&fs_max, &DisplayState::Shown, true),
+      Some(false)
+    );
+
+    for state in [WindowState::Tiling, floating, WindowState::Minimized] {
+      assert_eq!(
+        fullscreen_mark_action(&state, &DisplayState::Shown, true),
+        Some(false)
+      );
+      assert_eq!(
+        fullscreen_mark_action(&state, &DisplayState::Shown, false),
+        None
+      );
+    }
+  }
+
+  #[test]
+  fn marked_fullscreen_flag_survives_tiling_state_conversions() {
+    let tiling = TilingWindow::mock().call();
+    tiling.set_has_marked_fullscreen(true);
+
+    let floating = tiling.to_non_tiling(
+      WindowState::Floating(FloatingStateConfig::default()),
+      None,
+    );
+    assert!(floating.has_marked_fullscreen());
+
+    let back_to_tiling = floating.to_tiling(GapsConfig::default());
+    assert!(back_to_tiling.has_marked_fullscreen());
+  }
 }
