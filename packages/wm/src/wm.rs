@@ -114,7 +114,7 @@ impl WindowManager {
           handle_window_shown(window, state, config)
         }
         WindowEvent::Hidden { window, .. } => {
-          handle_window_hidden(&window, state, config, &config.value.general.tiling_strategy)
+          handle_window_hidden(&window, state, config)
         }
         WindowEvent::MovedOrResized {
           window,
@@ -138,7 +138,7 @@ impl WindowManager {
           handle_window_title_changed(&window, state, config)
         }
         WindowEvent::Destroyed { window_id, .. } => {
-          handle_window_destroyed(window_id, state, &config.value.general.tiling_strategy)
+          handle_window_destroyed(window_id, state)
         }
       },
     }?;
