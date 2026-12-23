@@ -149,9 +149,21 @@ fn check_is_manageable(
         return Ok(None);
       }
     }
+
+    // Even a managed floating window can be moved or resized. Leave
+    // elevated windows out of the container tree entirely.
+    if should_ignore_process(native_window.is_elevated()) {
+      return Ok(None);
+    }
   }
 
   Ok(Some(native_properties))
+}
+
+/// Keep otherwise eligible windows when elevation cannot be determined.
+#[cfg(target_os = "windows")]
+fn should_ignore_process(elevation: wm_platform::Result<bool>) -> bool {
+  matches!(elevation, Ok(true))
 }
 
 fn create_window(
@@ -441,4 +453,17 @@ fn auto_adjust_direction(
   // New window should be inserted at index 1 inside the new split
   // (sibling is at index 0).
   Ok((split_container.into(), 1))
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+  use super::should_ignore_process;
+
+  #[test]
+  fn only_confirmed_elevated_processes_are_ignored() {
+    assert!(should_ignore_process(Ok(true)));
+    assert!(!should_ignore_process(Ok(false)));
+    let unknown = Err(wm_platform::Error::WindowNotFound);
+    assert!(!should_ignore_process(unknown));
+  }
 }

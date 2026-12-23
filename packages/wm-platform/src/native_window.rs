@@ -156,6 +156,9 @@ pub trait NativeWindowWindowsExt {
   /// This method is only available on Windows.
   fn hwnd(&self) -> HWND;
 
+  /// Whether the window's owning process is running elevated.
+  fn is_elevated(&self) -> crate::Result<bool>;
+
   /// Gets the class name of the window.
   ///
   /// # Platform-specific
@@ -340,6 +343,10 @@ impl NativeWindowWindowsExt for NativeWindow {
 
   fn hwnd(&self) -> HWND {
     self.inner.hwnd()
+  }
+
+  fn is_elevated(&self) -> crate::Result<bool> {
+    self.inner.is_elevated()
   }
 
   fn class_name(&self) -> crate::Result<String> {
@@ -749,3 +756,27 @@ impl PartialEq for NativeWindow {
 }
 
 impl Eq for NativeWindow {}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+  use super::{NativeWindow, NativeWindowWindowsExt};
+  use crate::{DispatcherExtWindows, EventLoop};
+
+  #[test]
+  fn query_elevation_of_message_window() {
+    // Isolate the event loop's quit message from other tests.
+    let window = std::thread::spawn(|| {
+      let (_event_loop, dispatcher) =
+        EventLoop::new().expect("Event loop");
+      let window =
+        NativeWindow::from_handle(dispatcher.message_window_handle());
+      assert!(window.is_elevated().is_ok());
+      window
+    })
+    .join()
+    .expect("Message window thread");
+
+    // Windows destroys the window when its owning thread exits.
+    assert!(window.is_elevated().is_err());
+  }
+}
