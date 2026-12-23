@@ -461,13 +461,17 @@ impl NativeWindowWindowsExt for NativeWindow {
 
     // Get the process name to find the executable path
     let exe_path = {
-      use windows::Win32::System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-        PROCESS_QUERY_LIMITED_INFORMATION,
+      use windows::{
+        core::PWSTR,
+        Win32::{
+          Foundation::CloseHandle,
+          System::Threading::{
+            OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+            PROCESS_QUERY_LIMITED_INFORMATION,
+          },
+          UI::WindowsAndMessaging::GetWindowThreadProcessId,
+        },
       };
-      use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
-      use windows::core::PWSTR;
-      use windows::Win32::Foundation::CloseHandle;
 
       let mut process_id = 0u32;
       unsafe {
@@ -476,7 +480,8 @@ impl NativeWindowWindowsExt for NativeWindow {
 
       let process_handle = unsafe {
         OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id)
-      }.ok()?;
+      }
+      .ok()?;
 
       let mut buffer = [0u16; 512];
       let mut length = buffer.len() as u32;
@@ -501,11 +506,7 @@ impl NativeWindowWindowsExt for NativeWindow {
 
     // Extract the first icon from the executable
     let icon_handle = unsafe {
-      ExtractIconW(
-        None,
-        windows::core::PCWSTR(wide_path.as_ptr()),
-        0,
-      )
+      ExtractIconW(None, windows::core::PCWSTR(wide_path.as_ptr()), 0)
     };
 
     if icon_handle.0 <= 1 {
@@ -597,10 +598,7 @@ impl NativeWindowWindowsExt for NativeWindow {
       let r = bitmap_data[i + 2];
       let a = bitmap_data[i + 3];
 
-      #[allow(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss
-      )]
+      #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
       let gray = (0.299 * f32::from(r)
         + 0.587 * f32::from(g)
         + 0.114 * f32::from(b)) as u8;

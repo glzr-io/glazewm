@@ -84,13 +84,42 @@ struct KeybindingMaps {
 /// Tracks the in-progress state of a potential modifier "tap".
 #[derive(Debug, Default)]
 struct TapState {
-  /// The canonical modifier key currently held as a tap candidate, if any.
+  /// The canonical modifier key currently held as a tap candidate, if
+  /// any.
   pending: Option<Key>,
 
   /// Whether another key was pressed while the candidate was held, which
   /// disqualifies it from firing as a tap.
   dirty: bool,
+
+  /// Canonical menu-triggering modifiers (`Win`, `Alt`) that were held
+  /// while a keybinding swallowed a key press. Their release must be
+  /// disguised, since the OS never saw the swallowed key and would
+  /// otherwise treat the release as a lone tap (opening the Start menu or
+  /// activating a window's menu bar).
+  disguise_on_release: Vec<Key>,
 }
+
+impl TapState {
+  /// Marks the given canonical modifier as needing its release disguised.
+  fn require_disguise(&mut self, modifier: Key) {
+    if !self.disguise_on_release.contains(&modifier) {
+      self.disguise_on_release.push(modifier);
+    }
+  }
+
+  /// Clears the disguise requirement for the given canonical modifier.
+  ///
+  /// Returns whether its release needs to be disguised.
+  fn take_disguise(&mut self, modifier: Key) -> bool {
+    let len = self.disguise_on_release.len();
+    self.disguise_on_release.retain(|&key| key != modifier);
+    self.disguise_on_release.len() != len
+  }
+}
+
+/// Modifiers whose lone tap opens a system menu (Start menu / menu bar).
+const MENU_MODIFIERS: &[Key] = &[Key::Win, Key::Alt];
 
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct Keybinding(Vec<Key>);
@@ -250,10 +279,15 @@ impl KeybindingListener {
             tap_state.dirty = false;
           }
 
+          let needs_disguise = tap_state.take_disguise(canonical);
+
           drop(tap_state);
 
+          // A keybinding swallowed a key press while this modifier was
+          // held, so the OS would treat its release as a lone tap.
           if !is_clean_tap {
-            return false;
+            return needs_disguise
+              && platform_impl::disguise_modifier_release(event.key);
           }
 
           // Suppress the system menu (e.g. the Start menu) by swallowing
@@ -273,8 +307,8 @@ impl KeybindingListener {
         // Update "tap" tracking on key press.
         if let Ok(mut tap_state) = tap_state.lock() {
           if keybinding_maps.taps.contains_key(&canonical) {
-            // Start (or continue) tracking a tap candidate. Avoid resetting
-            // `dirty` on auto-repeat presses of the same key.
+            // Start (or continue) tracking a tap candidate. Avoid
+            // resetting `dirty` on auto-repeat presses of the same key.
             if tap_state.pending != Some(canonical) {
               tap_state.pending = Some(canonical);
               tap_state.dirty = false;
@@ -286,7 +320,8 @@ impl KeybindingListener {
         }
 
         // Find keybinding candidates whose trigger key is the pressed key.
-        let Some(candidates) = keybinding_maps.regular.get(&canonical) else {
+        let Some(candidates) = keybinding_maps.regular.get(&canonical)
+        else {
           return false;
         };
 
@@ -335,12 +370,60 @@ impl KeybindingListener {
           return false;
         }
 
+        // The key press is about to be swallowed, so the OS won't see it.
+        Self::disguise_held_menu_modifiers(
+          &tap_state,
+          &event,
+          &cached_key_states,
+        );
+
         let _ = event_tx.send(KeybindingEvent(longest_keybinding.clone()));
 
         true
       },
       dispatcher,
     )
+  }
+
+  /// Disguises held menu modifiers (`Win`, `Alt`) before a key press is
+  /// swallowed by a keybinding.
+  ///
+  /// Since the OS never sees the swallowed key, it would treat the
+  /// modifier's release as a lone tap and open a system menu (e.g. the
+  /// Start menu). A disguise key is injected immediately, before the
+  /// keybinding changes focus, because injection is blocked (UIPI) while
+  /// an elevated window is in the foreground. The release is additionally
+  /// disguised as a fallback for when the currently focused window is
+  /// elevated.
+  fn disguise_held_menu_modifiers(
+    tap_state: &Mutex<TapState>,
+    event: &platform_impl::KeyEvent,
+    cached_key_states: &HashMap<Key, bool>,
+  ) {
+    let held_modifiers = MENU_MODIFIERS
+      .iter()
+      .copied()
+      .filter(|modifier| {
+        cached_key_states
+          .get(modifier)
+          .copied()
+          .unwrap_or_else(|| event.is_key_down(*modifier))
+      })
+      .collect::<Vec<_>>();
+
+    if held_modifiers.is_empty() {
+      return;
+    }
+
+    if !platform_impl::inject_disguise_key() {
+      tracing::debug!("Failed to inject disguise key on key press.");
+    }
+
+    if let Ok(mut tap_state) = tap_state.lock() {
+      for modifier in held_modifiers {
+        tap_state.require_disguise(modifier);
+      }
+    }
   }
 
   /// Builds the keybinding lookup maps from configs.
@@ -403,7 +486,8 @@ mod tests {
   #[test]
   fn lone_modifier_binding_is_a_tap() {
     let binding = Keybinding::new(vec![Key::LWin]).unwrap();
-    let maps = KeybindingListener::create_keybinding_maps(&[binding.clone()]);
+    let maps =
+      KeybindingListener::create_keybinding_maps(&[binding.clone()]);
 
     // A lone modifier binding goes into the tap map, keyed by its
     // canonical form, and not into the regular map.
@@ -414,7 +498,8 @@ mod tests {
   #[test]
   fn modifier_combo_binding_is_regular() {
     let binding = Keybinding::new(vec![Key::LWin, Key::A]).unwrap();
-    let maps = KeybindingListener::create_keybinding_maps(&[binding.clone()]);
+    let maps =
+      KeybindingListener::create_keybinding_maps(&[binding.clone()]);
 
     // A combo binding goes into the regular map, keyed by the canonical
     // form of its (non-modifier) trigger key.
@@ -423,12 +508,25 @@ mod tests {
   }
 
   #[test]
+  fn disguise_is_required_once_per_modifier_release() {
+    let mut tap_state = TapState::default();
+    tap_state.require_disguise(Key::Win);
+    tap_state.require_disguise(Key::Win);
+
+    assert!(!tap_state.take_disguise(Key::Alt));
+    assert!(tap_state.take_disguise(Key::Win));
+    // Subsequent releases (e.g. a later lone tap) are unaffected.
+    assert!(!tap_state.take_disguise(Key::Win));
+  }
+
+  #[test]
   fn modifier_only_trigger_is_canonicalized() {
     // A binding whose trigger is a side-specific modifier should be keyed
     // by the canonical form so a generic `VK_LWIN -> Key::Win` press
     // matches it.
     let binding = Keybinding::new(vec![Key::Ctrl, Key::LWin]).unwrap();
-    let maps = KeybindingListener::create_keybinding_maps(&[binding.clone()]);
+    let maps =
+      KeybindingListener::create_keybinding_maps(&[binding.clone()]);
 
     assert_eq!(maps.regular.get(&Key::Win), Some(&vec![binding]));
   }

@@ -82,11 +82,40 @@ pub fn disguise_modifier_release(key: Key) -> bool {
     key_input(VIRTUAL_KEY(key_code.0), true),
   ];
 
-  // SAFETY: `inputs` is a valid, correctly-sized array of `INPUT`
+  send_inputs(&inputs)
+}
+
+/// Injects a disguise key (`Ctrl` down + up) to mark an in-progress
+/// modifier hold as "used", so its later release won't open a system menu
+/// (e.g. the Start menu).
+///
+/// Must be called while the modifier is still held. Injection is blocked
+/// by UIPI while an elevated window is in the foreground, so callers
+/// should inject as early as possible (i.e. before changing focus).
+///
+/// Returns whether the events were successfully injected.
+///
+/// # Platform-specific
+///
+/// - **Windows**: Injects `Ctrl` (down + up).
+/// - **macOS**: No-op (returns `false`).
+#[must_use]
+pub fn inject_disguise_key() -> bool {
+  send_inputs(&[
+    key_input(VK_LCONTROL, false),
+    key_input(VK_LCONTROL, true),
+  ])
+}
+
+/// Injects the given inputs via `SendInput`.
+///
+/// Returns whether all inputs were successfully injected.
+fn send_inputs(inputs: &[INPUT]) -> bool {
+  // SAFETY: `inputs` is a valid, correctly-sized slice of `INPUT`
   // structures that outlives the call.
   let sent = unsafe {
-    #[allow(clippy::cast_possible_truncation)]
-    SendInput(&inputs, std::mem::size_of::<INPUT>() as i32)
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+    SendInput(inputs, std::mem::size_of::<INPUT>() as i32)
   };
 
   sent as usize == inputs.len()

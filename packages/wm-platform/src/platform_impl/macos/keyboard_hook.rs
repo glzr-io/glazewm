@@ -29,6 +29,20 @@ pub fn disguise_modifier_release(_key: Key) -> bool {
   false
 }
 
+/// Injects a disguise key to mark an in-progress modifier hold as "used".
+///
+/// This is a no-op on macOS, where tapping a modifier key does not open a
+/// system menu.
+///
+/// # Platform-specific
+///
+/// - **Windows**: Injects `Ctrl` (down + up).
+/// - **macOS**: No-op (returns `false`).
+#[allow(clippy::must_use_candidate)]
+pub fn inject_disguise_key() -> bool {
+  false
+}
+
 /// A key event received from the keyboard hook.
 #[derive(Clone, Debug)]
 pub struct KeyEvent {

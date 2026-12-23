@@ -332,7 +332,11 @@ impl WindowManager {
       }
       InvokeCommand::Ignore => {
         match subject_container.as_window_container() {
-          Ok(window) => ignore_window(window, state, &config.value.general.tiling_strategy),
+          Ok(window) => ignore_window(
+            window,
+            state,
+            &config.value.general.tiling_strategy,
+          ),
           _ => Ok(()),
         }
       }

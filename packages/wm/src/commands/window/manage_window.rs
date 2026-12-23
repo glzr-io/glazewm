@@ -1,6 +1,8 @@
 use anyhow::Context;
 use tracing::info;
-use wm_common::{try_warn, TilingDirection, WindowRuleEvent, WindowState, WmEvent};
+use wm_common::{
+  try_warn, TilingDirection, WindowRuleEvent, WindowState, WmEvent,
+};
 use wm_platform::{NativeWindow, RectDelta};
 
 use crate::{
@@ -192,18 +194,14 @@ fn create_window(
     None => insertion_target(&window_state, state)?,
   };
 
-  let (target_parent, target_index) =
-    if window_state == WindowState::Tiling
-      && config.value.general.auto_tiling_direction
-    {
-      auto_adjust_direction(
-        target_parent,
-        target_index,
-        config,
-      )?
-    } else {
-      (target_parent, target_index)
-    };
+  let (target_parent, target_index) = if window_state
+    == WindowState::Tiling
+    && config.value.general.auto_tiling_direction
+  {
+    auto_adjust_direction(target_parent, target_index, config)?
+  } else {
+    (target_parent, target_index)
+  };
 
   let target_workspace =
     target_parent.workspace().context("No target workspace.")?;
@@ -444,11 +442,7 @@ fn auto_adjust_direction(
   let split_container =
     SplitContainer::new(optimal, config.value.gaps.clone());
 
-  wrap_in_split_container(
-    &split_container,
-    &target_parent,
-    &[tiling],
-  )?;
+  wrap_in_split_container(&split_container, &target_parent, &[tiling])?;
 
   // New window should be inserted at index 1 inside the new split
   // (sibling is at index 0).
