@@ -112,6 +112,12 @@ general:
   # workspace when focusing the current workspace.
   toggle_workspace_on_refocus: false
 
+  # Whether each monitor gets its own independent set of workspaces. When
+  # enabled, every workspace in `workspaces` exists separately on each
+  # monitor, and workspace commands (e.g. `focus --workspace 1`) target the
+  # workspace on the current monitor. `bind_to_monitor` is ignored.
+  per_monitor_workspaces: false
+
   cursor_jump:
     # Whether to automatically move the cursor on the specified trigger.
     enabled: true
@@ -237,6 +243,8 @@ gaps:
 ### Config: Workspaces
 
 Workspaces need to be predefined via the `workspaces` property in the config file. A workspace is automatically assigned to each monitor on startup.
+
+If `general.per_monitor_workspaces` is enabled, each monitor instead gets its own copy of every workspace (e.g. monitor 0 and monitor 1 each have their own workspace "1"). Workspace commands like `focus --workspace 1` and `move --workspace 1` then act on the monitor of the focused window. If a workspace ends up on a monitor that already has a workspace with the same name (e.g. via `move-workspace` or a monitor being disconnected), their windows are merged.
 
 ```yaml
 workspaces:

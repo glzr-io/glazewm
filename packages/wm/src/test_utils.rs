@@ -4,11 +4,12 @@
 //! mock builders in the model modules.
 
 use bon::bon;
+use tokio::sync::mpsc;
 use wm_common::{
-  FloatingStateConfig, GapsConfig, TilingDirection, WindowState,
-  WorkspaceConfig,
+  FloatingStateConfig, GapsConfig, GeneralConfig, ParsedConfig,
+  TilingDirection, TilingStrategy, WindowState, WorkspaceConfig,
 };
-use wm_platform::{Display, NativeWindow, Rect, RectDelta};
+use wm_platform::{Dispatcher, Display, NativeWindow, Rect, RectDelta};
 
 use crate::{
   commands::container::attach_container,
@@ -18,6 +19,8 @@ use crate::{
     Workspace,
   },
   traits::TilingSizeGetters,
+  user_config::UserConfig,
+  wm_state::WmState,
 };
 
 pub const MOCK_MONITOR_WIDTH: i32 = 1680;
@@ -72,8 +75,13 @@ impl Monitor {
     let monitor = Self::new(native, properties);
 
     for workspace in workspaces {
-      attach_container(&workspace.into(), &monitor.clone().into(), None)
-        .unwrap();
+      attach_container(
+        &workspace.into(),
+        &monitor.clone().into(),
+        None,
+        &TilingStrategy::default(),
+      )
+      .unwrap();
     }
 
     monitor
@@ -180,8 +188,13 @@ impl SplitContainer {
     let split = Self::new(tiling_direction, gaps_config);
 
     for child in tiling_containers {
-      attach_container(&child.into(), &split.clone().into(), None)
-        .unwrap();
+      attach_container(
+        &child.into(),
+        &split.clone().into(),
+        None,
+        &TilingStrategy::default(),
+      )
+      .unwrap();
     }
 
     split
@@ -235,6 +248,7 @@ impl Workspace {
     #[builder(default = GapsConfig::default())] gaps_config: GapsConfig,
     #[builder(default = vec![])] tiling_containers: Vec<TilingContainer>,
     #[builder(default = vec![])] non_tiling_windows: Vec<NonTilingWindow>,
+    #[builder(default = false)] window_icons_enabled: bool,
   ) -> Self {
     let config = WorkspaceConfig {
       name,
@@ -243,18 +257,88 @@ impl Workspace {
       keep_alive: false,
     };
 
-    let workspace = Self::new(config, gaps_config, tiling_direction);
+    let workspace =
+      Self::new(config, gaps_config, tiling_direction, window_icons_enabled);
 
     for child in tiling_containers {
-      attach_container(&child.into(), &workspace.clone().into(), None)
-        .unwrap();
+      attach_container(
+        &child.into(),
+        &workspace.clone().into(),
+        None,
+        &TilingStrategy::default(),
+      )
+      .unwrap();
     }
 
     for child in non_tiling_windows {
-      attach_container(&child.into(), &workspace.clone().into(), None)
-        .unwrap();
+      attach_container(
+        &child.into(),
+        &workspace.clone().into(),
+        None,
+        &TilingStrategy::default(),
+      )
+      .unwrap();
     }
 
     workspace
+  }
+}
+
+#[bon]
+impl WmState {
+  /// Creates a mock `WmState` with the given monitors attached to the
+  /// root container.
+  ///
+  /// Emitted events are discarded, since the state is never marked as
+  /// initialized.
+  #[builder]
+  pub fn mock(
+    #[builder(default = vec![])] monitors: Vec<Monitor>,
+  ) -> Self {
+    let (event_tx, _) = mpsc::unbounded_channel();
+    let (exit_tx, _) = mpsc::unbounded_channel();
+    let state = Self::new(Dispatcher::mock(), event_tx, exit_tx);
+
+    for monitor in monitors {
+      attach_container(
+        &monitor.into(),
+        &state.root_container.clone().into(),
+        None,
+        &TilingStrategy::Equal,
+      )
+      .unwrap();
+    }
+
+    state
+  }
+}
+
+#[bon]
+impl UserConfig {
+  /// Creates a mock `UserConfig` with the given workspace names.
+  #[builder]
+  pub fn mock_with(
+    #[builder(default = vec!["1".into(), "2".into(), "3".into()])]
+    workspace_names: Vec<String>,
+    #[builder(default = false)] per_monitor_workspaces: bool,
+  ) -> Self {
+    let workspaces = workspace_names
+      .into_iter()
+      .map(|name| WorkspaceConfig {
+        name,
+        display_name: None,
+        bind_to_monitor: None,
+        keep_alive: false,
+      })
+      .collect();
+
+    Self::mock(ParsedConfig {
+      general: GeneralConfig {
+        per_monitor_workspaces,
+        ..GeneralConfig::default()
+      },
+      workspaces,
+      ..ParsedConfig::default()
+    })
   }
 }

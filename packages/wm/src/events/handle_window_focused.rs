@@ -75,7 +75,7 @@ pub fn handle_window_focused(
       info!("Focusing off-screen window: {window}");
 
       focus_workspace(
-        WorkspaceTarget::Name(workspace.config().name),
+        WorkspaceTarget::Workspace(workspace.clone()),
         state,
         config,
       )?;

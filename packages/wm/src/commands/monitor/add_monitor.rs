@@ -1,6 +1,6 @@
 use anyhow::Context;
 use tracing::info;
-use wm_common::WmEvent;
+use wm_common::{TilingStrategy, WmEvent};
 use wm_platform::Display;
 
 use crate::{
@@ -28,6 +28,7 @@ pub fn add_monitor(
     &monitor.clone().into(),
     &state.root_container.clone().into(),
     None,
+    &TilingStrategy::Equal,
   )?;
 
   info!("Monitor added: {monitor}");
@@ -39,7 +40,58 @@ pub fn add_monitor(
   Ok(monitor)
 }
 
+/// Populates the workspaces of a newly added monitor.
+///
+/// Workspaces bound to the monitor are moved to it, and `keep_alive`
+/// workspaces bound to it are activated. When
+/// `general.per_monitor_workspaces` is enabled, bindings are ignored and
+/// every `keep_alive` workspace is instead activated on the monitor.
+///
+/// Ensures that the monitor has at least one workspace.
 pub fn move_bounded_workspaces_to_new_monitor(
+  monitor: &Monitor,
+  state: &mut WmState,
+  config: &UserConfig,
+) -> anyhow::Result<()> {
+  if config.per_monitor_workspaces() {
+    let keep_alive_names = config
+      .value
+      .workspaces
+      .iter()
+      .filter(|workspace_config| workspace_config.keep_alive)
+      .map(|workspace_config| workspace_config.name.clone())
+      .collect::<Vec<_>>();
+
+    for name in keep_alive_names {
+      if state
+        .workspace_by_name_in_scope(&name, monitor, config)
+        .is_none()
+      {
+        activate_workspace(
+          Some(&name),
+          Some(monitor.clone()),
+          state,
+          config,
+        )?;
+      }
+    }
+  } else {
+    move_bound_workspaces(monitor, state, config)?;
+  }
+
+  // Make sure the monitor has at least one workspace. This will
+  // automatically prioritize bound workspace configs and fall back to the
+  // first available one if needed.
+  if monitor.child_count() == 0 {
+    activate_workspace(None, Some(monitor.clone()), state, config)?;
+  }
+
+  Ok(())
+}
+
+/// Moves workspaces bound to the given monitor onto it, and activates
+/// any bound `keep_alive` workspaces that are inactive.
+fn move_bound_workspaces(
   monitor: &Monitor,
   state: &mut WmState,
   config: &UserConfig,
@@ -76,13 +128,6 @@ pub fn move_bounded_workspaces_to_new_monitor(
         config,
       )?;
     }
-  }
-
-  // Make sure the monitor has at least one workspace. This will
-  // automatically prioritize bound workspace configs and fall back to the
-  // first available one if needed.
-  if monitor.child_count() == 0 {
-    activate_workspace(None, Some(monitor.clone()), state, config)?;
   }
 
   Ok(())

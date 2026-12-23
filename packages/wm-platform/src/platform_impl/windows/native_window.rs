@@ -5,16 +5,19 @@ use tracing::warn;
 use windows::{
   core::PWSTR,
   Win32::{
-    Foundation::{CloseHandle, BOOL, HWND, LPARAM, POINT, RECT},
+    Foundation::{CloseHandle, BOOL, HANDLE, HWND, LPARAM, POINT, RECT},
     Graphics::Dwm::{
       DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_BORDER_COLOR,
       DWMWA_CLOAKED, DWMWA_COLOR_NONE, DWMWA_EXTENDED_FRAME_BOUNDS,
       DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_DONOTROUND,
       DWMWCP_ROUND, DWMWCP_ROUNDSMALL,
     },
+    Security::{
+      GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+    },
     System::Threading::{
-      OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-      PROCESS_QUERY_LIMITED_INFORMATION,
+      OpenProcess, OpenProcessToken, QueryFullProcessImageNameW,
+      PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     },
     UI::{
       Input::KeyboardAndMouse::{
@@ -81,16 +84,52 @@ impl NativeWindow {
     Ok(String::from_utf16_lossy(&text[..length as usize]))
   }
 
-  /// Implements [`NativeWindow::process_name`].
-  pub(crate) fn process_name(&self) -> crate::Result<String> {
+  /// Opens the owning process for queries. The caller must close it.
+  fn open_process(&self) -> crate::Result<HANDLE> {
     let mut process_id = 0u32;
+    // SAFETY: The process ID output is valid for the call.
     unsafe {
       GetWindowThreadProcessId(self.hwnd(), Some(&raw mut process_id));
+      Ok(OpenProcess(
+        PROCESS_QUERY_LIMITED_INFORMATION,
+        false,
+        process_id,
+      )?)
+    }
+  }
+
+  /// Implements [`NativeWindowWindowsExt::is_elevated`].
+  pub(crate) fn is_elevated(&self) -> crate::Result<bool> {
+    let mut token = HANDLE::default();
+    let mut elevation = TOKEN_ELEVATION::default();
+    let size = u32::try_from(std::mem::size_of::<TOKEN_ELEVATION>())?;
+    let mut returned = 0;
+    let process = self.open_process()?;
+
+    // SAFETY: Both output buffers are valid for the specified types.
+    // Close each acquired handle before propagating any query error.
+    unsafe {
+      let opened = OpenProcessToken(process, TOKEN_QUERY, &raw mut token);
+      let _ = CloseHandle(process);
+      opened?;
+
+      let result = GetTokenInformation(
+        token,
+        TokenElevation,
+        Some((&raw mut elevation).cast()),
+        size,
+        &raw mut returned,
+      );
+      CloseHandle(token)?;
+      result?;
     }
 
-    let process_handle = unsafe {
-      OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id)
-    }?;
+    Ok(elevation.TokenIsElevated != 0)
+  }
+
+  /// Implements [`NativeWindow::process_name`].
+  pub(crate) fn process_name(&self) -> crate::Result<String> {
+    let process_handle = self.open_process()?;
 
     let mut buffer = [0u16; 256];
     let mut length = u32::try_from(buffer.len())?;

@@ -1,7 +1,7 @@
 use anyhow::Context;
 use tracing::info;
 
-use super::activate_workspace;
+use super::get_or_activate_workspace;
 use crate::{
   commands::{
     container::set_focused_descendant, workspace::deactivate_workspace,
@@ -9,7 +9,7 @@ use crate::{
   models::WorkspaceTarget,
   traits::CommonGetters,
   user_config::UserConfig,
-  wm_state::WmState,
+  wm_state::{RecentWorkspace, WmState},
 };
 
 /// Focuses a workspace by a given target.
@@ -29,21 +29,20 @@ pub fn focus_workspace(
     .and_then(|focused| focused.workspace())
     .context("No workspace is currently focused.")?;
 
-  let (target_workspace_name, target_workspace) =
-    state.workspace_by_target(&focused_workspace, target, config)?;
+  // Reference to the focused workspace for saving it as recent. The
+  // monitor is retrieved up front, since the workspace might get
+  // deactivated below.
+  let recent_workspace = RecentWorkspace {
+    name: focused_workspace.config().name,
+    monitor_id: focused_workspace
+      .monitor()
+      .context("Workspace has no parent monitor.")?
+      .id(),
+  };
 
-  // Retrieve or activate the target workspace by its name.
-  let target_workspace = match target_workspace {
-    Some(_) => anyhow::Ok(target_workspace),
-    _ => match target_workspace_name {
-      Some(name) => {
-        activate_workspace(Some(&name), None, state, config)?;
-
-        Ok(state.workspace_by_name(&name))
-      }
-      _ => Ok(None),
-    },
-  }?;
+  // Retrieve or activate the target workspace.
+  let target_workspace =
+    get_or_activate_workspace(&focused_workspace, target, state, config)?;
 
   if let Some(target_workspace) = target_workspace {
     info!("Focusing workspace: {target_workspace}");
@@ -85,9 +84,64 @@ pub fn focus_workspace(
     }
 
     // Save the currently focused workspace as recent.
-    state.recent_workspace_name = Some(focused_workspace.config().name);
+    state.recent_workspace = Some(recent_workspace);
     state.pending_sync.queue_cursor_jump();
   }
 
   Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::focus_workspace;
+  use crate::{
+    commands::container::set_focused_descendant,
+    models::{Monitor, Workspace, WorkspaceTarget},
+    traits::CommonGetters,
+    user_config::UserConfig,
+    wm_state::WmState,
+  };
+
+  #[test]
+  fn focus_by_name_stays_on_focused_monitor_when_per_monitor() {
+    let left_1 = Workspace::mock().name("1".into()).call();
+    let right_2 = Workspace::mock().name("2".into()).call();
+    let left = Monitor::mock().workspaces(vec![left_1.clone()]).call();
+    let right = Monitor::mock().workspaces(vec![right_2.clone()]).call();
+    let mut state = WmState::mock()
+      .monitors(vec![left.clone(), right.clone()])
+      .call();
+    let config =
+      UserConfig::mock_with().per_monitor_workspaces(true).call();
+
+    set_focused_descendant(&left_1.into(), None);
+
+    focus_workspace(
+      WorkspaceTarget::Name("2".into()),
+      &mut state,
+      &config,
+    )
+    .unwrap();
+
+    let focused = state
+      .focused_container()
+      .and_then(|focused| focused.workspace())
+      .unwrap();
+
+    assert_eq!(focused.config().name, "2");
+    assert_eq!(focused.monitor().map(|m| m.id()), Some(left.id()));
+    assert_ne!(focused.id(), right_2.id());
+    assert_eq!(right.workspaces().len(), 1);
+
+    // Toggling back to the recent workspace stays on the same monitor.
+    focus_workspace(WorkspaceTarget::Recent, &mut state, &config).unwrap();
+
+    let focused = state
+      .focused_container()
+      .and_then(|focused| focused.workspace())
+      .unwrap();
+
+    assert_eq!(focused.config().name, "1");
+    assert_eq!(focused.monitor().map(|m| m.id()), Some(left.id()));
+  }
 }

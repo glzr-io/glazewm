@@ -14,13 +14,18 @@ pub fn update_workspace_config(
   new_config: &InvokeUpdateWorkspaceConfig,
 ) -> anyhow::Result<()> {
   let current_config = workspace.config();
+  let monitor =
+    workspace.monitor().context("Workspace has no monitor.")?;
 
-  // Validate the workspace name change.
+  // Validate the workspace name change. With per-monitor workspaces,
+  // names only need to be unique within the monitor.
   if let Some(new_name) = &new_config.name {
-    if new_name != &current_config.name {
-      if let Some(_other_workspace) = state.workspace_by_name(new_name) {
-        anyhow::bail!("The workspace \"{}\" already exists", new_name);
-      }
+    if new_name != &current_config.name
+      && state
+        .workspace_by_name_in_scope(new_name, &monitor, config)
+        .is_some()
+    {
+      anyhow::bail!("The workspace \"{}\" already exists", new_name);
     }
   }
 
@@ -42,10 +47,7 @@ pub fn update_workspace_config(
 
   workspace.set_config(updated_config);
 
-  sort_workspaces(
-    &workspace.monitor().context("No displayed workspace.")?,
-    config,
-  )?;
+  sort_workspaces(&monitor, config)?;
 
   // TODO: Re-assign bound workspaces to their respective monitors.
 
