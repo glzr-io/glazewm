@@ -182,6 +182,45 @@ impl Rect {
     )
   }
 
+  /// Maps the rect from one coordinate space to another.
+  ///
+  /// `from` and `to` represent the same area (e.g. a monitor) in the
+  /// respective coordinate spaces.
+  ///
+  /// # Example usage
+  ///
+  /// ```
+  /// # use wm_platform::Rect;
+  /// let physical = Rect::from_xy(3840, 0, 1920, 1200);
+  /// let logical = Rect::from_xy(5760, 0, 2880, 1800);
+  ///
+  /// let rect = Rect::from_xy(3836, 20, 1000, 600);
+  /// let mapped = rect.map_between(&physical, &logical);
+  ///
+  /// assert_eq!(mapped, Rect::from_xy(5754, 30, 1500, 900));
+  /// assert_eq!(mapped.map_between(&logical, &physical), rect);
+  /// ```
+  #[must_use]
+  pub fn map_between(&self, from: &Rect, to: &Rect) -> Self {
+    #[allow(clippy::cast_possible_truncation)]
+    let map = |value: i32, from: (i32, i32), to: (i32, i32)| {
+      let scale = f64::from(to.1) / f64::from(from.1.max(1));
+      to.0 + (f64::from(value - from.0) * scale).round() as i32
+    };
+
+    let map_x =
+      |x| map(x, (from.left, from.width()), (to.left, to.width()));
+    let map_y =
+      |y| map(y, (from.top, from.height()), (to.top, to.height()));
+
+    Self::from_ltrb(
+      map_x(self.left),
+      map_y(self.top),
+      map_x(self.right),
+      map_y(self.bottom),
+    )
+  }
+
   // Gets the amount of overlap between the x-coordinates of the two rects.
   #[must_use]
   pub fn x_overlap(&self, other: &Rect) -> i32 {

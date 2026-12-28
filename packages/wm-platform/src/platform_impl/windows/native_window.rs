@@ -6,17 +6,25 @@ use windows::{
   core::PWSTR,
   Win32::{
     Foundation::{CloseHandle, BOOL, HWND, LPARAM, POINT, RECT},
-    Graphics::Dwm::{
-      DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_BORDER_COLOR,
-      DWMWA_CLOAKED, DWMWA_COLOR_NONE, DWMWA_EXTENDED_FRAME_BOUNDS,
-      DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_DONOTROUND,
-      DWMWCP_ROUND, DWMWCP_ROUNDSMALL,
+    Graphics::{
+      Dwm::{
+        DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_BORDER_COLOR,
+        DWMWA_CLOAKED, DWMWA_COLOR_NONE, DWMWA_EXTENDED_FRAME_BOUNDS,
+        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_DONOTROUND,
+        DWMWCP_ROUND, DWMWCP_ROUNDSMALL,
+      },
+      Gdi::{MonitorFromRect, MONITOR_DEFAULTTONEAREST},
     },
     System::Threading::{
       OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
       PROCESS_QUERY_LIMITED_INFORMATION,
     },
     UI::{
+      HiDpi::{
+        GetAwarenessFromDpiAwarenessContext, GetWindowDpiAwarenessContext,
+        SetThreadDpiAwarenessContext, DPI_AWARENESS_SYSTEM_AWARE,
+        DPI_AWARENESS_UNAWARE,
+      },
       Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEINPUT,
       },
@@ -42,7 +50,10 @@ use windows::{
   },
 };
 
-use super::com::{IApplicationView, COM_INIT};
+use super::{
+  com::{IApplicationView, COM_INIT},
+  Display,
+};
 use crate::{
   Color, CornerStyle, Delta, Dispatcher, LengthValue, OpacityValue, Point,
   Rect, RectDelta, WindowId, WindowZOrder,
@@ -404,19 +415,82 @@ impl NativeWindow {
       WindowZOrder::AfterWindow(window_id) => HWND(window_id.0),
     };
 
-    unsafe {
-      SetWindowPos(
-        self.hwnd(),
-        z_order_hwnd,
-        rect.x(),
-        rect.y(),
-        rect.width(),
-        rect.height(),
-        flags,
-      )
-    }?;
+    self.with_window_dpi_context(rect, |rect| {
+      unsafe {
+        SetWindowPos(
+          self.hwnd(),
+          z_order_hwnd,
+          rect.x(),
+          rect.y(),
+          rect.width(),
+          rect.height(),
+          flags,
+        )
+      }?;
 
-    Ok(())
+      Ok(())
+    })
+  }
+
+  /// Calls the given function with the thread switched to the DPI
+  /// awareness context of the window, and with `rect` in the coordinates
+  /// of that context.
+  ///
+  /// The OS scales windows that aren't per-monitor DPI aware. When such a
+  /// window is positioned from a per-monitor aware thread, the OS has to
+  /// convert the coordinates and gets it wrong if the rect overlaps
+  /// another monitor by even 1px (e.g. due to shadow borders). The
+  /// window then ends up far larger than requested and spills onto the
+  /// other monitor.
+  ///
+  /// For per-monitor aware windows, the function is called with `rect` as
+  /// is.
+  fn with_window_dpi_context(
+    &self,
+    rect: &Rect,
+    callback: impl FnOnce(&Rect) -> crate::Result<()>,
+  ) -> crate::Result<()> {
+    let window_context =
+      unsafe { GetWindowDpiAwarenessContext(self.hwnd()) };
+
+    let is_scaled_by_os = matches!(
+      unsafe { GetAwarenessFromDpiAwarenessContext(window_context) },
+      DPI_AWARENESS_UNAWARE | DPI_AWARENESS_SYSTEM_AWARE
+    );
+
+    if !is_scaled_by_os {
+      return callback(rect);
+    }
+
+    // Get the monitor that the window will be on.
+    let display = Display::new(
+      unsafe {
+        MonitorFromRect(
+          &RECT {
+            left: rect.left,
+            top: rect.top,
+            right: rect.right,
+            bottom: rect.bottom,
+          },
+          MONITOR_DEFAULTTONEAREST,
+        )
+      }
+      .0,
+    );
+
+    let bounds = display.bounds()?;
+
+    let prev_context =
+      unsafe { SetThreadDpiAwarenessContext(window_context) };
+
+    // Monitor bounds are relative to the thread's DPI awareness context.
+    let result = display.bounds().and_then(|window_context_bounds| {
+      callback(&rect.map_between(&bounds, &window_context_bounds))
+    });
+
+    unsafe { SetThreadDpiAwarenessContext(prev_context) };
+
+    result
   }
 
   /// Implements [`NativeWindowWindowsExt::show`].
@@ -441,7 +515,7 @@ impl NativeWindow {
         unsafe { ShowWindowAsync(self.hwnd(), SW_RESTORE) }.ok()?;
         Ok(())
       }
-      Some(rect) => {
+      Some(rect) => self.with_window_dpi_context(rect, |rect| {
         let placement = WINDOWPLACEMENT {
           #[allow(clippy::cast_possible_truncation)]
           length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
@@ -458,7 +532,7 @@ impl NativeWindow {
 
         unsafe { SetWindowPlacement(self.hwnd(), &raw const placement) }?;
         Ok(())
-      }
+      }),
     }
   }
 
