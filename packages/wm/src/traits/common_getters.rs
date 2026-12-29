@@ -115,17 +115,13 @@ pub trait CommonGetters {
 
   /// Children in order of last focus.
   fn child_focus_order(&self) -> Box<dyn Iterator<Item = Container> + '_> {
-    let child_focus_order = self.borrow_child_focus_order();
+    let child_focus_order = self.borrow_child_focus_order().clone();
 
-    Box::new(std::iter::from_fn(move || {
-      for child_id in child_focus_order.iter() {
-        if let Some(child) = self.child_by_id(child_id) {
-          return Some(child);
-        }
-      }
-
-      None
-    }))
+    Box::new(
+      child_focus_order
+        .into_iter()
+        .filter_map(move |child_id| self.child_by_id(&child_id)),
+    )
   }
 
   /// Leaf nodes (i.e. windows and workspaces) in order of last focus.
@@ -374,4 +370,42 @@ macro_rules! impl_common_getters {
       }
     }
   };
+}
+
+#[cfg(test)]
+mod tests {
+  use super::CommonGetters;
+  use crate::{
+    commands::container::attach_container,
+    models::{NonTilingWindow, TilingWindow, Workspace},
+  };
+
+  #[test]
+  fn child_focus_order_yields_each_child_once() -> anyhow::Result<()> {
+    let workspace = Workspace::mock().call();
+    let floating = NonTilingWindow::mock().call();
+    let tiling = TilingWindow::mock().call();
+
+    attach_container(
+      &floating.clone().into(),
+      &workspace.clone().into(),
+      None,
+    )?;
+    attach_container(
+      &tiling.clone().into(),
+      &workspace.clone().into(),
+      None,
+    )?;
+
+    // Bounded with `take`, so that a repeating iterator fails the assert
+    // instead of hanging.
+    let ids = workspace
+      .child_focus_order()
+      .take(3)
+      .map(|child| child.id())
+      .collect::<Vec<_>>();
+
+    assert_eq!(ids, vec![floating.id(), tiling.id()]);
+    Ok(())
+  }
 }
