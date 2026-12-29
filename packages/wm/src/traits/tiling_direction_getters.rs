@@ -70,3 +70,40 @@ macro_rules! impl_tiling_direction_getters {
     }
   };
 }
+
+#[cfg(test)]
+mod tests {
+  use wm_common::TilingDirection;
+  use wm_platform::Direction;
+
+  use super::TilingDirectionGetters;
+  use crate::{
+    commands::container::attach_container,
+    models::{NonTilingWindow, TilingWindow, Workspace},
+    traits::CommonGetters,
+  };
+
+  #[test]
+  fn descendant_in_direction_skips_focused_non_tiling_window(
+  ) -> anyhow::Result<()> {
+    // A vertical workspace entered from the side, which goes by focus
+    // order.
+    let workspace = Workspace::mock()
+      .tiling_direction(TilingDirection::Vertical)
+      .call();
+    let floating = NonTilingWindow::mock().call();
+    let tiling = TilingWindow::mock().call();
+
+    attach_container(&floating.into(), &workspace.clone().into(), None)?;
+    attach_container(
+      &tiling.clone().into(),
+      &workspace.clone().into(),
+      None,
+    )?;
+
+    let target = workspace.descendant_in_direction(&Direction::Left);
+
+    assert_eq!(target.map(|window| window.id()), Some(tiling.id()));
+    Ok(())
+  }
+}
